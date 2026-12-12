@@ -1,7 +1,7 @@
 // ============================================================
 // LIFE OS – v7
 // Sekcje oznaczone "// === NAZWA ===" – po nazwie możesz prosić o zmiany.
-// Ekrany: DZIŚ · TYDZIEŃ · PRZYPOMNIENIA · KOSZ · CIAŁO · DIETA/SEN · BIZNES · KOMPAS · PRZEGLĄD · USTAWIENIA
+// Ekrany: DZIŚ · TYDZIEŃ · PRZYPOMNIENIA · KOSZ · CIAŁO · DIETA/SEN · BIZNES · KOMPAS · PRZEGLĄD · USTAWIENIA · MOTYWACJA (z nagłówka)
 // ============================================================
 
 // === STAŁE ===
@@ -824,6 +824,7 @@ function screenDzis() {
       <div class="summary-actions"><button class="pri" data-act="extraNew" data-s="${s}">＋ Blok</button><button data-act="reminderQuick">＋ Przypomnienie</button></div>
     </div>
   </div>
+  <button type="button" class="ai-day-launch" data-act="go" data-to="asystent"><span class="ai-day-icon" aria-hidden="true">✦</span><span class="ai-day-copy"><b>Podsumuj dzień z Asystentem AI</b><small>Odpowiadaj krótko — propozycje zmian zatwierdzisz przed zapisem.</small></span><span class="ai-day-arrow" aria-hidden="true">→</span></button>
   <nav class="day-jumps" aria-label="Szybkie przejście do sekcji">
     <button data-act="jumpTo" data-target="goalsSection"><span>01</span>Cele</button>
     <button data-act="jumpTo" data-target="minimumSection"><span>02</span>Minimum</button>
@@ -3306,6 +3307,270 @@ function screenUstaw() {
   </div>`;
 }
 
+const AI_WORKER_URL = 'https://lifeos-assistant.olekkoz6.workers.dev';
+const AI_USAGE_KEY = 'lifeos.ai.usage.v1';
+const AI_MODEL_KEY = 'lifeos.ai.model.v1';
+const AI_FREE_DAILY_NEURONS = 10_000;
+const AI_TYPICAL_QUESTION_NEURONS = { economy: 35, strong: 130 };
+let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '' };
+
+function aiUsageToday() {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const saved = JSON.parse(localStorage.getItem(AI_USAGE_KEY) || 'null');
+    if (saved && saved.date === today && Number.isFinite(saved.neurons)) return { date: today, neurons: Math.max(0, Math.round(saved.neurons)) };
+  } catch (e) { /* uszkodzony licznik — zaczynamy lokalny szacunek od zera */ }
+  return { date: today, neurons: 0 };
+}
+function aiRecordUsage(usage) {
+  const current = aiUsageToday();
+  const add = Math.max(0, Math.round(Number(usage && usage.estimatedNeurons) || 0));
+  const next = { date: current.date, neurons: current.neurons + add };
+  localStorage.setItem(AI_USAGE_KEY, JSON.stringify(next));
+  return next;
+}
+function aiSnippet(value, max = 240) { return String(value ?? '').slice(0, max); }
+function aiContext() {
+  const date = state.date || todayISO(), d = day(date), ev = d.ev || {};
+  return {
+    selectedDate: date,
+    timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Warsaw'; } catch (e) { return 'Europe/Warsaw'; } })(),
+    goals: (d.goals || []).slice(0, 12).map(goal => ({ text: aiSnippet(goal.t, 120), done: !!goal.done })),
+    minimum: minFor(date).slice(0, 12).map(item => ({ label: aiSnippet(item.label, 100), done: !!(d.min && d.min[item.id]) })),
+    habits: (data.routine || []).slice(0, 12).map(habit => ({ label: aiSnippet(habit.name, 100), done: !!(d.routine && d.routine[habit.id]) })),
+    workouts: (data.sessions || []).filter(session => session && session.date === date).slice(0, 4).map(session => ({ name: aiSnippet(session.tpl, 100), duration: Number.isFinite(session.duration) ? session.duration : null, exercises: (Array.isArray(session.entries) ? session.entries : []).slice(0, 6).map(entry => aiSnippet(entry && entry.name, 80)) })),
+    basketballTraining: (data.trainingJournal || []).filter(entry => entry && entry.date === date).slice(0, 4).map(entry => ({ title: aiSnippet(entry.title, 100), note: aiSnippet(entry.note, 180) })),
+    blocks: blocksFor(date).slice(0, 18).map(block => ({ name: aiSnippet(block.name, 100), from: aiSnippet(block.from, 5), to: aiSnippet(block.to, 5), done: !!block.done })),
+    evening: { rating: ev.dayRating ?? null, note: aiSnippet(ev.dayNote, 400), minimumDone: ev.ok ?? null, basketball: aiSnippet(ev.kosz, 300), business: aiSnippet(ev.biznes, 300), timeLost: aiSnippet(ev.czas, 200) },
+    reminders: (data.reminders || []).slice(0, 15).map(reminder => ({ title: aiSnippet(reminder.title, 100), time: aiSnippet(reminder.time, 5), repeat: aiSnippet(reminder.repeat, 12), date: aiSnippet(reminder.date, 10), enabled: reminder.enabled !== false }))
+  };
+  while (JSON.stringify(context).length > 11_500) {
+    const firstNonempty = [context.reminders, context.basketballTraining, context.workouts, context.blocks, context.goals, context.habits, context.minimum].find(list => list.length);
+    if (firstNonempty) firstNonempty.pop();
+    else if (context.evening.note) context.evening.note = context.evening.note.slice(0, Math.floor(context.evening.note.length / 2));
+    else break;
+  }
+  return context;
+}
+function aiValidDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+function aiValidTime(value) { return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value); }
+function aiNormalizeAction(action) {
+  if (!action || typeof action !== 'object' || typeof action.type !== 'string') return null;
+  if (action.type === 'add_goal' && aiValidDate(action.date) && typeof action.text === 'string' && action.text.trim() && action.text.length <= 240) return action;
+  if (action.type === 'add_block' && aiValidDate(action.date) && typeof action.name === 'string' && action.name.trim() && action.name.length <= 120 &&
+      (!action.from || aiValidTime(action.from)) && (!action.to || aiValidTime(action.to))) return action;
+  if (action.type === 'add_reminder' && typeof action.title === 'string' && action.title.trim() && action.title.length <= 120 && aiValidTime(action.time) &&
+      (action.body === undefined || (typeof action.body === 'string' && action.body.length <= 500)) &&
+      ['once', 'daily', 'weekly'].includes(action.repeat) && (action.repeat !== 'once' || aiValidDate(action.date)) &&
+      (action.repeat !== 'weekly' || (Array.isArray(action.days) && action.days.length > 0 && action.days.length <= 7 && new Set(action.days).size === action.days.length && action.days.every(dayNo => Number.isInteger(dayNo) && dayNo >= 0 && dayNo <= 6)))) return action;
+  if (action.type === 'set_day_review' && aiValidDate(action.date) && Number.isInteger(action.rating) && action.rating >= 1 && action.rating <= 10 &&
+      (action.dayNote === undefined || (typeof action.dayNote === 'string' && action.dayNote.length <= 1000)) &&
+      (action.ok === undefined || action.ok === 0 || action.ok === 1)) return action;
+  if (action.type === 'mark_block_done' && aiValidDate(action.date) && typeof action.blockName === 'string' && action.blockName.trim() && action.blockName.length <= 120 && typeof action.done === 'boolean') return action;
+  if (action.type === 'mark_minimum' && aiValidDate(action.date) && typeof action.label === 'string' && action.label.trim() && action.label.length <= 120 && typeof action.done === 'boolean') return action;
+  return null;
+}
+function aiActionDescription(action) {
+  if (action.type === 'add_goal') return `Cel na ${action.date}: ${action.text}`;
+  if (action.type === 'add_block') return `Blok ${action.date}${action.from || action.to ? `, ${action.from || '??:??'}–${action.to || '??:??'}` : ''}: ${action.name}`;
+  if (action.type === 'add_reminder') {
+    const when = action.repeat === 'once' ? action.date : (action.repeat === 'daily' ? 'codziennie' : `co tydzień (${action.days.map(dayNo => DNI[dayNo]).join(', ')})`);
+    return `Przypomnienie ${when}, ${action.time}: ${action.title}${action.body ? ` — ${action.body}` : ''}`;
+  }
+  if (action.type === 'set_day_review') return `Ocena dnia ${action.date}: ${action.rating}/10${action.dayNote ? ` · ${action.dayNote}` : ''}`;
+  if (action.type === 'mark_block_done') return `${action.done ? 'Zaznacz jako zrobione' : 'Cofnij wykonanie'}: ${action.blockName} (${action.date})`;
+  if (action.type === 'mark_minimum') return `${action.done ? 'Zaznacz' : 'Odznacz'} minimum „${action.label}” (${action.date})`;
+  return 'Nieznana propozycja';
+}
+function screenAsystent() {
+  const usage = aiUsageToday(), remaining = Math.max(0, AI_FREE_DAILY_NEURONS - usage.neurons);
+  const typicalQuestion = AI_TYPICAL_QUESTION_NEURONS[aiChat.model];
+  const remainingQuestions = Math.floor(remaining / typicalQuestion);
+  const questionCountText = remainingQuestions > 0 ? `~${remainingQuestions.toLocaleString('pl-PL')}` : '<1';
+  const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
+  const messages = aiChat.messages.map(message => `<div class="ai-message ${message.role === 'user' ? 'from-user' : 'from-ai'}"><b>${message.role === 'user' ? 'Ty' : 'Asystent'}</b><div>${esc(message.content)}</div></div>`).join('');
+  const pending = aiChat.pendingActions.length ? `<div class="card ai-pending"><div class="sec" style="margin-top:0"><h2>Propozycje do zatwierdzenia</h2><small>${aiChat.pendingActions.length}</small></div>
+    <ul>${aiChat.pendingActions.map(action => `<li>${esc(aiActionDescription(action))}</li>`).join('')}</ul>
+    <div class="row ai-actions"><button type="button" class="pri" data-act="aiApply">Zastosuj propozycje</button><button type="button" data-act="aiDiscard">Odrzuć</button></div>
+    <div class="hint">Zmiany zapiszą się w Life OS dopiero po kliknięciu „Zastosuj”.</div></div>` : '';
+  return `
+  <h1 style="margin:6px 0 4px">🤖 Asystent Life OS</h1>
+  <p class="sub">Porozmawiaj o dniu, treningu albo przypomnieniach. Asystent najpierw pokaże propozycje — nic nie zmieni bez Twojego zatwierdzenia.</p>
+  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Po wysłaniu wiadomości do Cloudflare AI trafią treść rozmowy oraz kontekst wybranego dnia: cele, minimum, nawyki, krótkie podsumowania zapisanych treningów, plan, wieczorne podsumowanie i tytuły przypomnień. Nie wysyłamy całej bazy diety ani zdrowia. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
+  <div class="card ai-controls">
+    <div><label for="aiModel" style="margin-top:0">Model</label><select id="aiModel" data-chg="aiModel"><option value="economy" ${aiChat.model === 'economy' ? 'selected' : ''}>Oszczędny · GLM-4.7 Flash</option><option value="strong" ${aiChat.model === 'strong' ? 'selected' : ''}>Mocniejszy · GPT-OSS-120B</option></select></div>
+    <div class="ai-usage"><div><b>Szacunkowe użycie dziś</b><span>${usage.neurons.toLocaleString('pl-PL')} / ${AI_FREE_DAILY_NEURONS.toLocaleString('pl-PL')} neuronów</span></div><div class="ai-usage-track"><i style="width:${Math.min(100, usage.neurons / AI_FREE_DAILY_NEURONS * 100)}%"></i></div><small>To tylko lokalny szacunek tej przeglądarki, nie dokładny licznik ani licznik całego konta Cloudflare. Pozostało tu ok. ${remaining.toLocaleString('pl-PL')} neuronów; rozbudowane pytania: ${questionCountText} w wybranym modelu (przy ok. ${typicalQuestion} neuronach na odpowiedź). Rzeczywisty koszt zależy od długości rozmowy i odpowiedzi. Limit odnawia się o północy UTC.</small></div>
+  </div>
+  ${usage.neurons >= 8000 ? '<div class="warn">Zbliżasz się do szacowanego dziennego limitu. Sprawdź dokładne zużycie w Cloudflare przed kolejnym zapytaniem.</div>' : ''}
+  ${!user ? '<div class="warn">Asystent wymaga zalogowania do Life OS. Otwórz Ustawienia i zaloguj się do synchronizacji Firebase, a potem wróć tutaj.</div>' : ''}
+  ${!aiChat.messages.length ? `<div class="card ai-welcome"><div class="motivation-play" aria-hidden="true">✦</div><h2>Zróbmy krótkie podsumowanie dnia</h2><p>Zapytam Cię o plan, wykonane rzeczy i ocenę dnia. Gdy zabraknie szczegółów, dopytam.</p><button type="button" class="pri" data-act="aiStartReview" ${!user || aiChat.busy ? 'disabled' : ''}>Rozpocznij wywiad dnia</button></div>` : ''}
+  <div class="ai-chat" aria-live="polite">${messages}${aiChat.busy ? '<div class="ai-message from-ai"><b>Asystent</b><div>Myślę…</div></div>' : ''}</div>
+  ${pending}
+  ${aiChat.error ? `<div class="warn" role="alert">${esc(aiChat.error)}</div>` : ''}
+  <div class="card ai-composer"><label for="aiUserMessage">Twoja wiadomość</label><textarea id="aiUserMessage" placeholder="Napisz krótko, co się dziś wydarzyło albo co dodać…" ${!user || aiChat.busy ? 'disabled' : ''}></textarea>
+    <div class="row ai-actions"><button type="button" class="pri" data-act="aiSend" ${!user || aiChat.busy ? 'disabled' : ''}>${aiChat.busy ? 'Czekaj…' : 'Wyślij do asystenta'}</button><button type="button" data-act="aiClear" ${aiChat.busy || !aiChat.messages.length ? 'disabled' : ''}>Wyczyść rozmowę</button></div></div>
+  <button type="button" class="link ai-back" data-act="go" data-to="dzis">← Wróć do Dziś</button>`;
+}
+
+function screenMotywacja() {
+  return `
+  <h1 style="margin:6px 0 4px">🎬 Strefa motywacji</h1>
+  <p class="sub">Twoje miejsce na materiały, do których możesz wracać po dodatkową motywację.</p>
+  <div class="card motivation-hero" role="group" aria-label="Przypomnienie motywacyjne">
+    <div class="motivation-hero-icon" aria-hidden="true">🏀</div>
+    <div><div class="motivation-kicker">ZAUFAJ PROCESOWI</div><div class="motivation-quote">“One missed shot isn’t the end of the world.”</div></div>
+  </div>
+  <div class="sec"><h2>Twoje filmiki</h2><small>materiały motywacyjne</small></div>
+  <section class="card motivation-empty" aria-label="Miejsce na filmiki motywacyjne">
+    <div class="motivation-play" aria-hidden="true">▶</div>
+    <h2>Twoje filmiki pojawią się tutaj</h2>
+    <p>Wyślij mi je w tej rozmowie, a dodam je na tę stronę.</p>
+  </section>
+  <button type="button" class="full pri motivation-back" data-act="motivationBack">← Wróć do aplikacji</button>`;
+}
+
+async function aiSendMessage(text) {
+  if (aiChat.busy) return;
+  const message = String(text || '').trim();
+  if (!message) return;
+  const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
+  if (!user || typeof user.getIdToken !== 'function') {
+    aiChat.error = 'Zaloguj się do synchronizacji Firebase w Ustawieniach, aby użyć asystenta.';
+    render();
+    return;
+  }
+  aiChat.messages.push({ role: 'user', content: message.slice(0, 4000) });
+  aiChat.error = '';
+  aiChat.busy = true;
+  render();
+  try {
+    const token = await user.getIdToken();
+    const payload = { model: aiChat.model, messages: aiRequestMessages(), context: aiContext() };
+    const encoder = new TextEncoder();
+    let requestBody = JSON.stringify(payload);
+    while (encoder.encode(requestBody).byteLength > 36_000 && payload.messages.length > 1) {
+      payload.messages.shift();
+      requestBody = JSON.stringify(payload);
+    }
+    if (encoder.encode(requestBody).byteLength > 36_000) {
+      payload.context = { selectedDate: payload.context.selectedDate, timezone: payload.context.timezone, evening: { rating: payload.context.evening.rating, minimumDone: payload.context.evening.minimumDone } };
+      requestBody = JSON.stringify(payload);
+    }
+    if (encoder.encode(requestBody).byteLength > 36_000) throw new Error('Wiadomość jest za duża dla usługi AI. Skróć ją i spróbuj ponownie.');
+    const response = await fetch(`${AI_WORKER_URL}/v1/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: requestBody
+    });
+    let result;
+    try { result = await response.json(); } catch (e) { result = {}; }
+    if (!response.ok) throw new Error(result.error || `Błąd połączenia z AI (${response.status}).`);
+    aiChat.messages.push({ role: 'assistant', content: String(result.reply || 'Nie dostałem odpowiedzi tekstowej.') });
+    const proposed = (Array.isArray(result.actions) ? result.actions : []).map(aiNormalizeAction).filter(Boolean);
+    const known = new Set(aiChat.pendingActions.map(action => JSON.stringify(action)));
+    for (const action of proposed) {
+      const key = JSON.stringify(action);
+      if (!known.has(key) && aiChat.pendingActions.length < 8) { aiChat.pendingActions.push(action); known.add(key); }
+    }
+    aiRecordUsage(result.usage);
+  } catch (error) {
+    aiChat.error = error && error.message ? error.message : 'Nie udało się połączyć z asystentem.';
+  } finally {
+    aiChat.busy = false;
+    render();
+  }
+}
+function aiStartReview() {
+  aiChat.messages = [];
+  aiChat.pendingActions = [];
+  aiChat.error = '';
+  aiSendMessage('Przeprowadź mnie przez krótkie podsumowanie wybranego dnia. Zadawaj po jednym krótkim pytaniu. Omów plan, cele i minimum, moje nawyki/rutynę, trening lub koszykówkę, istniejące pola wieczorne (ocena, opis, biznes, co ukradło czas) oraz zapytaj o brakujące ważne rzeczy. Uwzględnij już zapisane odpowiedzi i nie pytaj o nie ponownie. Jeśli chcę coś uzupełnić w Life OS, dopytaj o brakujące szczegóły i pokaż propozycje dopiero po moim potwierdzeniu.');
+}
+function aiSendFromComposer() {
+  const input = document.getElementById('aiUserMessage');
+  if (!input) return;
+  const value = input.value;
+  input.value = '';
+  aiSendMessage(value);
+}
+function aiRequestMessages() {
+  let remaining = 18_000;
+  const selected = [];
+  for (const message of aiChat.messages.slice(-14).reverse()) {
+    if (!message || !['user', 'assistant'].includes(message.role) || remaining <= 0) continue;
+    const content = String(message.content || '').slice(0, Math.min(4_000, remaining));
+    if (!content) continue;
+    selected.unshift({ role: message.role, content });
+    remaining -= content.length;
+  }
+  return selected;
+}
+function aiApplyAction(action) {
+  const safe = aiNormalizeAction(action);
+  if (!safe) return false;
+  if (safe.type === 'add_goal') {
+    const d = day(safe.date);
+    if (d.goals.some(goal => String(goal.t || '').trim().toLowerCase() === safe.text.trim().toLowerCase())) return false;
+    d.goals.push({ id: uid(), t: safe.text.trim(), done: false });
+    return true;
+  }
+  if (safe.type === 'add_block') {
+    const training = (data.categories || []).find(category => normalizeCategoryName(category.label) === 'trening');
+    day(safe.date).extra.push({ id: uid(), name: safe.name.trim(), from: safe.from || '', to: safe.to || '', area: training ? training.id : TEMP_AREA_PREFIX + 'Trening', done: false, note: '' });
+    return true;
+  }
+  if (safe.type === 'add_reminder') {
+    let timeZone = 'Europe/Warsaw';
+    try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone; } catch (e) { /* zachowaj domyślną strefę */ }
+    data.reminders = Array.isArray(data.reminders) ? data.reminders : [];
+    data.reminders.push({
+      id: uid(), title: safe.title.trim(), body: String(safe.body || '').trim().slice(0, 500), time: safe.time,
+      repeat: safe.repeat, date: safe.repeat === 'once' ? safe.date : '', days: safe.repeat === 'weekly' ? [...new Set(safe.days)] : [],
+      timeZone, enabled: true, createdAt: Date.now(), updatedAt: Date.now()
+    });
+    return true;
+  }
+  if (safe.type === 'set_day_review') {
+    const ev = day(safe.date).ev;
+    ev.dayRating = safe.rating;
+    if (safe.dayNote !== undefined) ev.dayNote = safe.dayNote;
+    if (safe.ok !== undefined) ev.ok = safe.ok;
+    return true;
+  }
+  if (safe.type === 'mark_block_done') {
+    const matches = blocksFor(safe.date).filter(block => String(block.name || '').trim().toLowerCase() === safe.blockName.trim().toLowerCase());
+    if (matches.length !== 1) return false;
+    const block = matches[0], d = day(safe.date);
+    if (block.kind === 'x') { const extra = byId(d.extra, block.id); if (!extra) return false; extra.done = safe.done; }
+    else d.done[block.id] = Object.assign(d.done[block.id] || {}, { done: safe.done });
+    return true;
+  }
+  if (safe.type === 'mark_minimum') {
+    const matches = minFor(safe.date).filter(item => String(item.label || '').trim().toLowerCase() === safe.label.trim().toLowerCase());
+    if (matches.length !== 1) return false;
+    day(safe.date).min[matches[0].id] = safe.done;
+    return true;
+  }
+  return false;
+}
+function aiApplyPending() {
+  if (!aiChat.pendingActions.length) return;
+  let applied = 0;
+  for (const action of aiChat.pendingActions) if (aiApplyAction(action)) applied++;
+  const skipped = aiChat.pendingActions.length - applied;
+  aiChat.pendingActions = [];
+  if (applied) {
+    aiChat.messages.push({ role: 'assistant', content: `Zastosowałem ${applied} ${applied === 1 ? 'zatwierdzoną zmianę' : 'zatwierdzone zmiany'} w Life OS.` });
+    save();
+  }
+  aiChat.error = skipped ? `${skipped} propozycji nie zastosowano — nie pasowały już do danych albo były niejednoznaczne.` : '';
+  render();
+}
+
 // === MOTYW (kolory) ===
 // Gotowe motywy: wartości trafiają do zmiennych CSS (--bg, --acc…). Wybór i własne kolory są w USTAWIENIA.
 const THEMES = {
@@ -3391,19 +3656,19 @@ function themeSection() {
 
 // === EKRAN – ROUTING I RENDER ===
 const state = {
-  screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()),
+  screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()), motivationReturnScreen: null,
   chartDrill: null, foodQ: '', foodFilter: 'all', drillBlock: '', drillCategoryId: '', dop: null, wk: null, exName: null, physM: 'vert', month: null,
   activeDrillDetailId: null,
   sub: { kosz: 'drille', cialo: 'trening', dieta: 'dzis', biznes: 'dzis', przeglad: 'tydzien' }
 };
 let data = load();
 let lastRenderedScreen = null;
-const SCREENS = { dzis: screenDzis, tydzien: screenTydzien, przypomnienia: screenPrzypomnienia, kosz: screenKosz, cialo: screenCialo, dieta: screenDieta,
-  biznes: screenBiznes, kompas: screenKompas, przeglad: screenPrzeglad, ustaw: screenUstaw };
-const TITLES = { dzis: 'Dziś', tydzien: 'Tydzień', przypomnienia: 'Przypomnienia', kosz: 'Kosz', cialo: 'Ciało', dieta: 'Dieta / Sen', biznes: 'Biznes',
-  kompas: 'Kompas', przeglad: 'Przegląd', ustaw: 'Ustawienia' };
+const SCREENS = { dzis: screenDzis, tydzien: screenTydzien, przypomnienia: screenPrzypomnienia, asystent: screenAsystent, kosz: screenKosz, cialo: screenCialo, dieta: screenDieta,
+  biznes: screenBiznes, kompas: screenKompas, przeglad: screenPrzeglad, ustaw: screenUstaw, motywacja: screenMotywacja };
+const TITLES = { dzis: 'Dziś', tydzien: 'Tydzień', przypomnienia: 'Przypomnienia', asystent: 'Asystent AI', kosz: 'Kosz', cialo: 'Ciało', dieta: 'Dieta / Sen', biznes: 'Biznes',
+  kompas: 'Kompas', przeglad: 'Przegląd', ustaw: 'Ustawienia', motywacja: 'Strefa motywacji' };
 const DRAWER_GROUPS = [
-  ['Codziennie', ['dzis', 'tydzien', 'przypomnienia']],
+  ['Codziennie', ['dzis', 'tydzien', 'przypomnienia', 'asystent']],
   ['Trening', ['kosz', 'cialo']],
   ['Życie', ['dieta', 'biznes', 'kompas', 'przeglad']],
   ['Reszta', ['ustaw']]
@@ -3442,6 +3707,7 @@ const ICON = {
   dzis: '<svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9.5V21h14V9.5M9 21v-7h6v7"/></svg>',
   tydzien: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18M8 14h2M14 14h2M8 17h2"/></svg>',
   przypomnienia: '<svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M12 3V1"/></svg>',
+  asystent: '<svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 0-4.7 12.2V19l4.7-2 4.7 2v-3.8A7 7 0 0 0 12 3Z"/><path d="M9 10h.01M15 10h.01M9 13a4 4 0 0 0 6 0M12 1v2M3 12h2M19 12h2"/></svg>',
   kosz: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6a9 9 0 0 1 12.8 12.8M18.4 5.6A9 9 0 0 0 5.6 18.4"/></svg>',
   cialo: '<svg viewBox="0 0 24 24"><path d="M6 9v6M3.5 10v4M18 9v6m2.5-5v4M6 12h12"/></svg>',
   dieta: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M3 4v6M1 7h4M21 4v7a2 2 0 0 1-2 2v7"/></svg>',
@@ -3460,6 +3726,28 @@ function toggleDrawer(open) {
 // === AKCJE (kliknięcia) ===
 const ACT = {
   go: el => { state.screen = el.dataset.to; toggleDrawer(false); window.scrollTo(0, 0); render(); },
+  aiStartReview: () => aiStartReview(),
+  aiSend: () => aiSendFromComposer(),
+  aiApply: () => aiApplyPending(),
+  aiDiscard: () => { aiChat.pendingActions = []; render(); },
+  aiClear: () => {
+    if (!confirm('Wyczyścić tę rozmowę? Niezastosowane propozycje też zostaną odrzucone.')) return;
+    aiChat.messages = []; aiChat.pendingActions = []; aiChat.error = ''; render();
+  },
+  motivation: () => {
+    if (state.screen !== 'motywacja') state.motivationReturnScreen = state.screen;
+    state.screen = 'motywacja';
+    toggleDrawer(false);
+    window.scrollTo(0, 0);
+    render();
+  },
+  motivationBack: () => {
+    const previous = state.motivationReturnScreen;
+    state.screen = previous && previous !== 'motywacja' && SCREENS[previous] ? previous : 'dzis';
+    state.motivationReturnScreen = null;
+    window.scrollTo(0, 0);
+    render();
+  },
   drawer: () => toggleDrawer(),
   theme: el => { data.ui.theme = el.dataset.id; data.ui.acc = null; data.ui.acc2 = null; data.ui.bg = null; save(); render(); },
   uiReset: () => { data.ui.acc = null; data.ui.acc2 = null; data.ui.bg = null; save(); render(); },
@@ -3918,6 +4206,7 @@ const ACT = {
 
 // === AKCJE (zmiany w polach) ===
 const CHG = {
+  aiModel: el => { aiChat.model = el.value === 'strong' ? 'strong' : 'economy'; localStorage.setItem(AI_MODEL_KEY, aiChat.model); render(); },
   shotP: (el) => { const p = shotP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
   shotY: (el) => { shotP().y = el.value; render(); },
   statP: (el) => { const p = statP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
@@ -4156,6 +4445,13 @@ document.addEventListener('input', e => {
   const q = hintQuery(v.slice(idx + 1));
   const list = q ? foodHints(q) : [];
   box.innerHTML = list.length ? `<div class="mut" style="margin:6px 0 4px">Podpowiedzi (kliknij, żeby wstawić):</div><div class="pills">${list.map(n => `<button data-act="hintPick" data-s="${el.dataset.s}" data-m="${el.dataset.m}" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '';
+});
+
+document.addEventListener('keydown', e => {
+  if (e.target && e.target.id === 'aiUserMessage' && e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    aiSendFromComposer();
+  }
 });
 
 // === ZDARZENIA (delegacja) ===
