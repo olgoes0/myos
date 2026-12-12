@@ -1090,6 +1090,11 @@ function screenPrzypomnienia() {
       <button class="ic" data-act="dayShift" data-n="1" aria-label="następny dzień">›</button>
     </div>`;
   return `<h1>🔔 Przypomnienia</h1><div class="sub">Plan przypomnień na wybrany dzień</div>
+    <button type="button" class="ai-day-launch reminder-ai-launch" data-act="go" data-to="asystent">
+      <span class="ai-day-icon" aria-hidden="true">✦</span>
+      <span class="ai-day-copy"><b>Wywiad dnia z Asystentem AI</b><small>To osobna funkcja od przypomnień — wybierzesz tematy do krótkiego podsumowania.</small></span>
+      <span class="ai-day-arrow" aria-hidden="true">→</span>
+    </button>
     ${dateControls}
     <div class="card push-card">
       <div class="big">Powiadomienia na telefonie i komputerze</div>
@@ -3380,7 +3385,16 @@ const AI_MODEL_KEY = 'lifeos.ai.model.v1';
 const AI_FREE_DAILY_NEURONS = 10_000;
 const AI_TYPICAL_QUESTION_NEURONS = { economy: 35, strong: 130 };
 const AI_MEAL_LABELS = { sniadanie: 'Śniadanie', drugie_sniadanie: 'Drugie śniadanie', obiad: 'Obiad', podwieczorek: 'Podwieczorek', przekaska: 'Przekąska', kolacja: 'Kolacja', przed_treningiem: 'Przed treningiem', trening: 'Po treningu', przekaska_wieczorna: 'Przekąska wieczorna', plyny: 'Płyny' };
-let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '' };
+const AI_REVIEW_AREAS = [
+  { id: 'day', label: 'Dzień i plan', description: 'Cele, minimum, plan, nawyki i ocena dnia' },
+  { id: 'training', label: 'Trening i koszykówka', description: 'Treningi, aktywność i wpisy z kosza' },
+  { id: 'diet', label: 'Dieta i sen', description: 'Posiłki, płyny, ocena jedzenia i sen' },
+  { id: 'business', label: 'Biznes', description: 'Cel na 90 dni, plan, zadanie dnia i wnioski' },
+  { id: 'health', label: 'Zdrowie i energia', description: 'Samopoczucie, zmęczenie i ból' },
+  { id: 'compass', label: 'Kompas i kierunek', description: 'Cele na przyszłość, wartości i kierunek' },
+  { id: 'review', label: 'Przegląd tygodnia', description: 'Wygrane, wnioski i priorytety na kolejny tydzień' }
+];
+let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '', reviewSelection: [], reviewAreas: null };
 
 function aiUsageToday() {
   const today = new Date().toISOString().slice(0, 10);
@@ -3422,11 +3436,119 @@ function aiCleanReply(value) {
   }
   return incomplete;
 }
-function aiContext() {
+function aiTrimContext(context, lists, textFields = []) {
+  while (JSON.stringify(context).length > 11_500) {
+    const longestList = lists.filter(list => Array.isArray(list) && list.length).sort((a, b) => b.length - a.length)[0];
+    if (longestList) { longestList.pop(); continue; }
+    const longestText = textFields.map(field => ({ field, value: field.get() }))
+      .filter(item => typeof item.value === 'string' && item.value.length > 24)
+      .sort((a, b) => b.value.length - a.value.length)[0];
+    if (!longestText) break;
+    longestText.field.set(longestText.value.slice(0, Math.floor(longestText.value.length / 2)));
+  }
+  return context;
+}
+function aiContext(reviewAreas = null) {
   const date = state.date || todayISO(), d = day(date), ev = d.ev || {};
-  return {
+  const timezone = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Warsaw'; } catch (e) { return 'Europe/Warsaw'; } })();
+  if (Array.isArray(reviewAreas)) {
+    const selected = AI_REVIEW_AREAS.filter(area => reviewAreas.includes(area.id));
+    const selectedIds = new Set(selected.map(area => area.id));
+    const areaData = {};
+    if (selectedIds.has('day')) {
+      areaData.day = {
+        goals: (d.goals || []).slice(0, 12).map(goal => ({ text: aiSnippet(goal.t, 120), done: !!goal.done })),
+        minimum: minFor(date).slice(0, 12).map(item => ({ label: aiSnippet(item.label, 100), done: !!(d.min && d.min[item.id]) })),
+        habits: (data.routine || []).slice(0, 12).map(habit => ({ label: aiSnippet(habit.name, 100), done: !!(d.routine && d.routine[habit.id]) })),
+        blocks: blocksFor(date).slice(0, 18).map(block => ({ name: aiSnippet(block.name, 100), from: aiSnippet(block.from, 5), to: aiSnippet(block.to, 5), done: !!block.done })),
+        evening: { rating: ev.dayRating ?? null, note: aiSnippet(ev.dayNote, 400), minimumDone: ev.ok ?? null, timeLost: aiSnippet(ev.czas, 200) }
+      };
+    }
+    if (selectedIds.has('training')) {
+      areaData.training = {
+        workouts: (data.sessions || []).filter(session => session && session.date === date).slice(0, 4).map(session => ({ name: aiSnippet(session.tpl, 100), duration: Number.isFinite(session.duration) ? session.duration : null, exercises: (Array.isArray(session.entries) ? session.entries : []).slice(0, 6).map(entry => aiSnippet(entry && entry.name, 80)) })),
+        basketballTraining: (data.trainingJournal || []).filter(entry => entry && entry.date === date).slice(0, 4).map(entry => ({ title: aiSnippet(entry.title, 100), note: aiSnippet(entry.note, 180) })),
+        drillNotes: (data.drillJournal || []).filter(entry => entry && entry.date === date).slice(0, 6).map(entry => ({ drill: aiSnippet(entry.drillName, 100), result: aiSnippet(entry.result, 160), note: aiSnippet(entry.note, 180) }))
+      };
+    }
+    if (selectedIds.has('diet')) {
+      const diet = d.diet || {};
+      const mealEntries = Object.entries(diet.meals || {}).flatMap(([mealId, items]) => (Array.isArray(items) ? items : [])
+        .filter(item => item && typeof item === 'object')
+        .map(item => ({ meal: AI_MEAL_LABELS[mealId] || aiSnippet(mealId, 40), name: aiSnippet(item.name || item.raw, 100), amount: item.vol != null ? `${item.vol} ml` : item.g != null ? `${item.g} g` : '' })));
+      const mealNotes = Object.entries(diet.mealText || {}).filter(([, text]) => String(text || '').trim())
+        .map(([mealId, text]) => ({ meal: AI_MEAL_LABELS[mealId] || aiSnippet(mealId, 40), text: aiSnippet(text, 180) }));
+      areaData.diet = {
+        items: mealEntries.slice(0, 30),
+        unfinishedNotes: mealNotes.slice(0, 8),
+        sleep: { bedtime: aiSnippet(diet.bed, 5), wake: aiSnippet(diet.wake, 5), hours: sleepH(diet.bed, diet.wake), recordedHours: d.health && d.health.sleep != null ? d.health.sleep : null },
+        waterLitres: Number.isFinite(diet.waterL) ? diet.waterL : null,
+        dayRating: diet.rate ?? null,
+        note: aiSnippet(diet.note, 240)
+      };
+    }
+    if (selectedIds.has('business')) {
+      const business = d.biz || {};
+      areaData.business = {
+        todayTask: aiSnippet(business.task, 180), taskDone: business.task ? !!business.done : null,
+        eveningNote: aiSnippet(ev.biznes, 300), timeLost: aiSnippet(ev.czas, 200),
+        ideas: (data.ideas || []).slice(0, 4).map(idea => ({ name: aiSnippet(idea && idea.name, 100), status: aiSnippet(idea && idea.status, 30), who: aiSnippet(idea && idea.who, 80) })),
+        plan90: (data.plan90 || []).slice(0, 8).map(step => ({ week: step ? (step.week ?? null) : null, title: aiSnippet(step && step.title, 120), done: !!(step && step.done) })),
+        lessons: (data.lessons || []).slice(-4).reverse().map(lesson => ({ date: aiSnippet(lesson && lesson.date, 10), type: aiSnippet(lesson && lesson.type, 20), text: aiSnippet(lesson && lesson.text, 180) }))
+      };
+    }
+    if (selectedIds.has('health')) {
+      const health = d.health || {};
+      areaData.health = {
+        sleepHours: health.sleep ?? null, fatigue: health.fatigue ?? null, mood: health.mood ?? null, pain: aiSnippet(health.pain, 160),
+        injuries: (data.injuries || []).filter(entry => entry && entry.date === date).slice(0, 5).map(entry => ({ where: aiSnippet(entry.where, 100), pain: entry.pain ?? null, helped: aiSnippet(entry.helped, 140) }))
+      };
+    }
+    if (selectedIds.has('review')) {
+      const weekOf = mondayOf(date), savedReview = (data.reviews || {})[weekOf] || {}, stats = weekSummary(weekOf);
+      areaData.review = {
+        weekOf,
+        stats: { planCompletionPercent: stats.p, completedDays: stats.ok, workouts: stats.sess, averageSleepHours: stats.sleep },
+        saved: {
+          wins: aiSnippet(savedReview.wins, 400), whatDidNotWork: aiSnippet(savedReview.nope, 400),
+          basketball: aiSnippet(savedReview.kosz, 350), business: aiSnippet(savedReview.biz, 350),
+          health: aiSnippet(savedReview.zdr, 350), money: aiSnippet(savedReview.kasa, 250),
+          lesson: aiSnippet(savedReview.lesson, 350), nextWeekPriorities: aiSnippet(savedReview.prios, 400)
+        }
+      };
+    }
+    if (selectedIds.has('compass')) {
+      const texts = data.texts || {}, direction = {};
+      ['vision5', 'vision1', 'goal90', 'why', 'values', 'rules', 'anti', 'coach', 'rule'].forEach(key => {
+        const value = String(texts[key] || '').trim();
+        if (value) direction[key] = aiSnippet(value, 320);
+      });
+      areaData.compass = {
+        direction,
+        wins: (data.wins || []).slice(-3).map(win => ({ date: aiSnippet(win && win.date, 10), text: aiSnippet(win && win.text, 160) })),
+        fears: (data.fears || []).slice(-3).map(fear => ({ text: aiSnippet(fear && fear.text, 160) }))
+      };
+    }
+    const context = { selectedDate: date, timezone, interview: { mode: 'guided', selectedAreas: selected.map(({ id, label }) => ({ id, label })) }, areaData };
+    const lists = [
+      areaData.compass && areaData.compass.fears, areaData.compass && areaData.compass.wins,
+      areaData.business && areaData.business.lessons, areaData.business && areaData.business.ideas, areaData.business && areaData.business.plan90,
+      areaData.health && areaData.health.injuries, areaData.diet && areaData.diet.unfinishedNotes, areaData.diet && areaData.diet.items,
+      areaData.training && areaData.training.drillNotes, areaData.training && areaData.training.basketballTraining, areaData.training && areaData.training.workouts,
+      areaData.day && areaData.day.habits, areaData.day && areaData.day.minimum, areaData.day && areaData.day.goals, areaData.day && areaData.day.blocks
+    ];
+    const textFields = [
+      areaData.day && { get: () => areaData.day.evening.note, set: value => { areaData.day.evening.note = value; } },
+      areaData.diet && { get: () => areaData.diet.note, set: value => { areaData.diet.note = value; } },
+      areaData.business && { get: () => areaData.business.eveningNote, set: value => { areaData.business.eveningNote = value; } }
+    ].filter(Boolean);
+    if (areaData.compass) Object.keys(areaData.compass.direction).forEach(key => textFields.push({ get: () => areaData.compass.direction[key], set: value => { areaData.compass.direction[key] = value; } }));
+    if (areaData.review) Object.keys(areaData.review.saved).forEach(key => textFields.push({ get: () => areaData.review.saved[key], set: value => { areaData.review.saved[key] = value; } }));
+    return aiTrimContext(context, lists, textFields);
+  }
+  const context = {
     selectedDate: date,
-    timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Warsaw'; } catch (e) { return 'Europe/Warsaw'; } })(),
+    timezone,
     goals: (d.goals || []).slice(0, 12).map(goal => ({ text: aiSnippet(goal.t, 120), done: !!goal.done })),
     minimum: minFor(date).slice(0, 12).map(item => ({ label: aiSnippet(item.label, 100), done: !!(d.min && d.min[item.id]) })),
     habits: (data.routine || []).slice(0, 12).map(habit => ({ label: aiSnippet(habit.name, 100), done: !!(d.routine && d.routine[habit.id]) })),
@@ -3436,13 +3558,9 @@ function aiContext() {
     evening: { rating: ev.dayRating ?? null, note: aiSnippet(ev.dayNote, 400), minimumDone: ev.ok ?? null, basketball: aiSnippet(ev.kosz, 300), business: aiSnippet(ev.biznes, 300), timeLost: aiSnippet(ev.czas, 200) },
     reminders: (data.reminders || []).slice(0, 15).map(reminder => ({ title: aiSnippet(reminder.title, 100), time: aiSnippet(reminder.time, 5), repeat: aiSnippet(reminder.repeat, 12), date: aiSnippet(reminder.date, 10), enabled: reminder.enabled !== false }))
   };
-  while (JSON.stringify(context).length > 11_500) {
-    const firstNonempty = [context.reminders, context.basketballTraining, context.workouts, context.blocks, context.goals, context.habits, context.minimum].find(list => list.length);
-    if (firstNonempty) firstNonempty.pop();
-    else if (context.evening.note) context.evening.note = context.evening.note.slice(0, Math.floor(context.evening.note.length / 2));
-    else break;
-  }
-  return context;
+  return aiTrimContext(context, [context.reminders, context.basketballTraining, context.workouts, context.blocks, context.goals, context.habits, context.minimum], [
+    { get: () => context.evening.note, set: value => { context.evening.note = value; } }
+  ]);
 }
 function aiValidDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -3502,6 +3620,8 @@ function screenAsystent() {
   const remainingQuestions = Math.floor(remaining / typicalQuestion);
   const questionCountText = remainingQuestions > 0 ? `~${remainingQuestions.toLocaleString('pl-PL')}` : '<1';
   const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
+  const selectedAreaIds = new Set(Array.isArray(aiChat.reviewSelection) ? aiChat.reviewSelection : []);
+  const selectedAreaCount = AI_REVIEW_AREAS.filter(area => selectedAreaIds.has(area.id)).length;
   const messages = aiChat.messages.map(message => `<div class="ai-message ${message.role === 'user' ? 'from-user' : 'from-ai'}"><b>${message.role === 'user' ? 'Ty' : 'Asystent'}</b><div>${esc(message.content)}</div></div>`).join('');
   const pending = aiChat.pendingActions.length ? `<div class="card ai-pending"><div class="sec" style="margin-top:0"><h2>Propozycje do zatwierdzenia</h2><small>${aiChat.pendingActions.length}</small></div>
     <ul>${aiChat.pendingActions.map(action => `<li>${esc(aiActionDescription(action))}</li>`).join('')}</ul>
@@ -3511,14 +3631,17 @@ function screenAsystent() {
   return `
   <h1 style="margin:6px 0 4px">🤖 Asystent Life OS</h1>
   <p class="sub">Porozmawiaj o dniu, treningu, posiłkach albo przypomnieniach. Asystent najpierw pokaże propozycje — nic nie zmieni bez Twojego zatwierdzenia.</p>
-  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Po wysłaniu wiadomości do Cloudflare AI trafią treść rozmowy oraz kontekst wybranego dnia: cele, minimum, nawyki, krótkie podsumowania zapisanych treningów, plan, wieczorne podsumowanie i tytuły przypomnień. Nie wysyłamy całej bazy diety ani zdrowia. Przy brakującym produkcie do Open Food Facts trafia tylko jego nazwa. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
+  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Do Cloudflare AI trafia treść rozmowy i ograniczony kontekst Life OS. W wywiadzie wysyłam tylko zaznaczone obszary; wpisy diety i zdrowia obejmują wyłącznie wybrany dzień, Przegląd — wybrany tydzień, a Kompas — zapisany kierunek i ostatnie wpisy. Nie wysyłam całej historii diety ani zdrowia. Zwykły czat nie wysyła bazy diety ani zdrowia. Przy brakującym produkcie do Open Food Facts trafia tylko jego nazwa. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
   <div class="card ai-controls">
     <div><label for="aiModel" style="margin-top:0">Model</label><select id="aiModel" data-chg="aiModel"><option value="economy" ${aiChat.model === 'economy' ? 'selected' : ''}>Oszczędny · GLM-4.7 Flash</option><option value="strong" ${aiChat.model === 'strong' ? 'selected' : ''}>Mocniejszy · GPT-OSS-120B</option></select></div>
     <div class="ai-usage"><div><b>Szacunkowe użycie dziś</b><span>${usage.neurons.toLocaleString('pl-PL')} / ${AI_FREE_DAILY_NEURONS.toLocaleString('pl-PL')} neuronów</span></div><div class="ai-usage-track"><i style="width:${Math.min(100, usage.neurons / AI_FREE_DAILY_NEURONS * 100)}%"></i></div><small>To tylko lokalny szacunek tej przeglądarki, nie dokładny licznik ani licznik całego konta Cloudflare. Pozostało tu ok. ${remaining.toLocaleString('pl-PL')} neuronów; rozbudowane pytania: ${questionCountText} w wybranym modelu (przy ok. ${typicalQuestion} neuronach na odpowiedź). Rzeczywisty koszt zależy od długości rozmowy i odpowiedzi. Limit odnawia się o północy UTC.</small></div>
   </div>
   ${usage.neurons >= 8000 ? '<div class="warn">Zbliżasz się do szacowanego dziennego limitu. Sprawdź dokładne zużycie w Cloudflare przed kolejnym zapytaniem.</div>' : ''}
   ${!user ? '<div class="warn">Asystent wymaga zalogowania do Life OS. Otwórz Ustawienia i zaloguj się do synchronizacji Firebase, a potem wróć tutaj.</div>' : ''}
-  ${!aiChat.messages.length ? `<div class="card ai-welcome"><div class="motivation-play" aria-hidden="true">✦</div><h2>Zróbmy krótkie podsumowanie dnia</h2><p>Zapytam o plan, wykonane rzeczy i ocenę dnia. Możesz też opisać posiłek, a przygotuję wpis do zatwierdzenia.</p><button type="button" class="pri" data-act="aiStartReview" ${!user || aiChat.busy ? 'disabled' : ''}>Rozpocznij wywiad dnia</button></div>` : ''}
+  ${!aiChat.messages.length ? `<div class="card ai-welcome"><div class="motivation-play" aria-hidden="true">✦</div><h2>Zanim zaczniemy — co omówimy?</h2><p>Wybierz tylko obszary, które chcesz dziś omówić. Możesz pominąć te, z których nie korzystasz; przejdziemy po jednym krótkim pytaniu naraz, a na końcu dostaniesz krótkie podsumowanie ustalonych faktów.</p>
+    <fieldset class="ai-area-picker"><legend>Obszary do omówienia</legend><div class="ai-area-options">${AI_REVIEW_AREAS.map(area => `<label class="ai-area-option"><input type="checkbox" data-chg="aiReviewArea" data-area="${area.id}" ${selectedAreaIds.has(area.id) ? 'checked' : ''}><span><b>${area.label}</b><small>${area.description}</small></span></label>`).join('')}</div></fieldset>
+    <div class="hint ai-area-hint">${selectedAreaCount ? `Wybrane obszary: ${selectedAreaCount}. Resztę pominiemy.` : 'Zaznacz co najmniej jeden obszar, z którego chcesz skorzystać.'}</div>
+    <button type="button" class="pri" data-act="aiStartReview" ${!user || aiChat.busy || !selectedAreaCount ? 'disabled' : ''}>Rozpocznij wywiad dnia</button></div>` : ''}
   <div class="ai-chat" aria-live="polite">${messages}${aiChat.busy ? '<div class="ai-message from-ai"><b>Asystent</b><div>Myślę…</div></div>' : ''}</div>
   ${pending}
   ${aiChat.error ? `<div class="warn" role="alert">${esc(aiChat.error)}</div>` : ''}
@@ -3560,7 +3683,7 @@ async function aiSendMessage(text) {
   render();
   try {
     const token = await user.getIdToken();
-    const payload = { model: aiChat.model, messages: aiRequestMessages(), context: aiContext() };
+    const payload = { model: aiChat.model, messages: aiRequestMessages(), context: aiContext(aiChat.reviewAreas) };
     const encoder = new TextEncoder();
     let requestBody = JSON.stringify(payload);
     while (encoder.encode(requestBody).byteLength > 36_000 && payload.messages.length > 1) {
@@ -3568,7 +3691,10 @@ async function aiSendMessage(text) {
       requestBody = JSON.stringify(payload);
     }
     if (encoder.encode(requestBody).byteLength > 36_000) {
-      payload.context = { selectedDate: payload.context.selectedDate, timezone: payload.context.timezone, evening: { rating: payload.context.evening.rating, minimumDone: payload.context.evening.minimumDone } };
+      const context = payload.context;
+      payload.context = context.interview
+        ? { selectedDate: context.selectedDate, timezone: context.timezone, interview: context.interview, areaData: {} }
+        : { selectedDate: context.selectedDate, timezone: context.timezone, evening: { rating: context.evening.rating, minimumDone: context.evening.minimumDone } };
       requestBody = JSON.stringify(payload);
     }
     if (encoder.encode(requestBody).byteLength > 36_000) throw new Error('Wiadomość jest za duża dla usługi AI. Skróć ją i spróbuj ponownie.');
@@ -3596,11 +3722,21 @@ async function aiSendMessage(text) {
     render();
   }
 }
-function aiStartReview() {
+function aiStartReview(selectedAreas = aiChat.reviewSelection) {
+  if (aiChat.busy) return;
+  const selected = AI_REVIEW_AREAS.filter(area => Array.isArray(selectedAreas) && selectedAreas.includes(area.id)).map(area => area.id);
+  if (!selected.length) {
+    aiChat.error = 'Zaznacz co najmniej jeden obszar, który chcesz omówić.';
+    render();
+    return;
+  }
   aiChat.messages = [];
   aiChat.pendingActions = [];
   aiChat.error = '';
-  aiSendMessage('Przeprowadź mnie przez krótkie podsumowanie wybranego dnia. Zadawaj po jednym krótkim pytaniu. Omów plan, cele i minimum, moje nawyki/rutynę, trening lub koszykówkę, istniejące pola wieczorne (ocena, opis, biznes, co ukradło czas) oraz zapytaj o brakujące ważne rzeczy. Jeśli wspomnę, co jadłem, pomóż mi przygotować wpis posiłku; nie dopytuj o dietę, jeśli jej nie poruszam. Uwzględnij już zapisane odpowiedzi i nie pytaj o nie ponownie. Jeśli chcę coś uzupełnić w Life OS, dopytaj o brakujące szczegóły i pokaż propozycje dopiero po moim potwierdzeniu.');
+  aiChat.reviewSelection = selected.slice();
+  aiChat.reviewAreas = selected;
+  const date = state.date || todayISO();
+  return aiSendMessage(`Zacznijmy krótki wywiad dotyczący dnia ${date}.`);
 }
 function aiSendFromComposer() {
   const input = document.getElementById('aiUserMessage');
@@ -3951,7 +4087,7 @@ const ACT = {
   aiDiscard: () => { aiChat.pendingActions = []; render(); },
   aiClear: () => {
     if (!confirm('Wyczyścić tę rozmowę? Niezastosowane propozycje też zostaną odrzucone.')) return;
-    aiChat.messages = []; aiChat.pendingActions = []; aiChat.error = ''; render();
+    aiChat.messages = []; aiChat.pendingActions = []; aiChat.error = ''; aiChat.reviewSelection = []; aiChat.reviewAreas = null; render();
   },
   motivation: () => {
     if (state.screen !== 'motywacja') state.motivationReturnScreen = state.screen;
@@ -4425,6 +4561,14 @@ const ACT = {
 // === AKCJE (zmiany w polach) ===
 const CHG = {
   aiModel: el => { aiChat.model = el.value === 'strong' ? 'strong' : 'economy'; localStorage.setItem(AI_MODEL_KEY, aiChat.model); render(); },
+  aiReviewArea: el => {
+    if (!AI_REVIEW_AREAS.some(area => area.id === el.dataset.area)) return;
+    const selected = new Set(Array.isArray(aiChat.reviewSelection) ? aiChat.reviewSelection : []);
+    if (el.checked) selected.add(el.dataset.area); else selected.delete(el.dataset.area);
+    aiChat.reviewSelection = AI_REVIEW_AREAS.filter(area => selected.has(area.id)).map(area => area.id);
+    aiChat.error = '';
+    render();
+  },
   shotP: (el) => { const p = shotP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
   shotY: (el) => { shotP().y = el.value; render(); },
   statP: (el) => { const p = statP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },

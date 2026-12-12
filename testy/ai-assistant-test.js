@@ -34,7 +34,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,aiChat,aiContext,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiPrepareAction,aiParseSingleMealItem,aiCleanReply};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,screenPrzypomnienia,AI_REVIEW_AREAS,aiChat,aiContext,aiStartReview,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiPrepareAction,aiParseSingleMealItem,aiCleanReply};', ctx);
 const X = ctx.X;
 const appSource = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
 const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -44,6 +44,16 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
 (async () => {
   assert(typeof X.SCREENS.asystent === 'function' && appSource.includes("data-to=\"asystent\""), 'asystent ma ekran i punkt wejścia z Dziś');
   assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && appSource.includes('asystent: \'<svg'), 'asystent jest w menu bocznym z własną ikoną');
+  const welcome = X.screenAsystent();
+  assert(X.AI_REVIEW_AREAS.length >= 4 && welcome.includes('Zanim zaczniemy — co omówimy?') && welcome.includes('Dieta i sen') && welcome.includes('Biznes') && welcome.includes('Przegląd tygodnia'), 'wywiad zaczyna się od wyboru obszarów Life OS');
+  assert(welcome.includes('data-chg="aiReviewArea"') && welcome.includes('data-act="aiStartReview"') && welcome.includes('po jednym krótkim pytaniu naraz') && welcome.includes('podsumowanie ustalonych faktów'), 'obszary można zaznaczyć przed startem, a wywiad prowadzi po jednym pytaniu');
+  X.CHG.aiReviewArea({ dataset: { area: 'diet' }, checked: true });
+  assert(X.aiChat.reviewSelection.includes('diet'), 'wybór obszaru jest przechowywany przed rozpoczęciem wywiadu');
+  X.CHG.aiReviewArea({ dataset: { area: 'diet' }, checked: false });
+  const remindersBeforeInterviewLink = JSON.stringify(X.data.reminders);
+  const remindersHtml = X.screenPrzypomnienia();
+  assert(remindersHtml.includes('Wywiad dnia z Asystentem AI') && remindersHtml.includes('data-to="asystent"'), 'z ekranu Przypomnienia jest czytelne przejście do wywiadu');
+  assert(JSON.stringify(X.data.reminders) === remindersBeforeInterviewLink, 'wejście do wywiadu nie zmienia przypomnień');
   assert(X.aiValidDate('2026-11-21') && !X.aiValidDate('2026-02-30') && !X.aiValidDate('21-11-2026'), 'walidacja dat odrzuca niepoprawne i nieistniejące dni');
   assert(X.aiValidTime('23:59') && !X.aiValidTime('24:00') && !X.aiValidTime('9:30'), 'walidacja godzin wymaga formatu HH:MM');
   assert(X.aiCleanReply('{"reply":"Zwykła odpowiedź.","actions":[]}') === 'Zwykła odpowiedź.' && X.aiCleanReply('{"reply":"Świetne, zdrowe śniadanie! Czy chcesz dodać to jako stały nawyk, czy to tylko informacja o dzisiejszym dniu') === 'Świetne, zdrowe śniadanie! Czy chcesz dodać to jako stały nawyk, czy to tylko informacja o dzisiejszym dniu', 'UI odzyskuje tekst z poprawnego i uciętego JSON zamiast pokazywać surowy obiekt');
@@ -65,6 +75,45 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   const context = X.aiContext();
   assert(context.selectedDate === date && context.habits.some(item => item.label === 'Mobilność' && item.done), 'kontekst wysyła wybraną datę i statusy nawyków');
   assert(context.workouts.some(item => item.name === 'Siła A' && item.exercises.includes('Przysiad')), 'kontekst uwzględnia krótkie podsumowanie zapisanego ćwiczenia');
+  const previousDate = X.state.date, interviewDate = '2026-12-14';
+  X.state.date = interviewDate;
+  X.data.days[interviewDate] = {
+    goals: [{ id: 'scope-goal', t: 'GOAL_SCOPE', done: false }], min: {}, routine: {}, done: {}, extra: [],
+    ev: { dayNote: 'DAY_SCOPE_NOTE', biznes: 'BUSINESS_SCOPE_NOTE' },
+    diet: { bed: '23:00', wake: '07:00', rate: 4, waterL: 2, meals: { obiad: [{ name: 'FOOD_SCOPE', g: 250 }] } },
+    health: { sleep: 8, fatigue: 2, mood: 4, pain: 'HEALTH_SCOPE_PAIN' },
+    biz: { task: 'BUSINESS_SCOPE_TASK', done: true }
+  };
+  X.data.sessions.push({ date: interviewDate, tpl: 'TRAINING_SCOPE', duration: 40, entries: [{ name: 'Exercise scope' }] });
+  X.data.trainingJournal = [{ date: interviewDate, title: 'BASKET_SCOPE', note: 'Training note' }];
+  X.data.drillJournal = [{ date: interviewDate, drillName: 'DRILL_SCOPE', result: '8/10', note: 'Drill note' }];
+  X.data.injuries = [{ date: interviewDate, where: 'INJURY_SCOPE', pain: 2, helped: 'rest' }];
+  X.data.ideas = [{ name: 'IDEA_SCOPE', status: 'testuje', who: 'USER_SCOPE' }];
+  X.data.plan90 = [{ week: 2, title: 'PLAN_SCOPE', done: false }];
+  X.data.lessons = [{ date: interviewDate, type: 'lekcja', text: 'LESSON_SCOPE' }];
+  X.data.reviews[interviewDate] = { wins: 'REVIEW_WIN_SCOPE', nope: 'REVIEW_NOPE_SCOPE', lesson: 'REVIEW_LESSON_SCOPE', prios: 'REVIEW_PRIORITY_SCOPE' };
+  X.data.texts.goal90 = 'COMPASS_SCOPE';
+  X.data.reminders = [{ id: 'reminder-scope', title: 'REMINDER_SCOPE', time: '09:00', repeat: 'daily', enabled: true }];
+  const dayOnly = X.aiContext(['day']);
+  assert(dayOnly.interview.mode === 'guided' && dayOnly.areaData.day.goals.some(goal => goal.text === 'GOAL_SCOPE') && !dayOnly.areaData.training, 'wywiad dnia otrzymuje tylko dane wybranych obszarów');
+  assert(JSON.stringify(dayOnly).includes('DAY_SCOPE_NOTE') && !JSON.stringify(dayOnly).includes('FOOD_SCOPE') && !JSON.stringify(dayOnly).includes('BUSINESS_SCOPE_TASK') && !JSON.stringify(dayOnly).includes('REMINDER_SCOPE'), 'kontekst obszaru Dzień nie ujawnia nieoznaczonej diety, biznesu ani przypomnień');
+  const dietOnly = X.aiContext(['diet']);
+  assert(dietOnly.areaData.diet.items.some(item => item.name === 'FOOD_SCOPE' && item.amount === '250 g') && dietOnly.areaData.diet.waterLitres === 2 && dietOnly.areaData.diet.dayRating === 4 && dietOnly.areaData.diet.sleep.hours === 8, 'Dieta/Sen przekazuje posiłki, płyny, ocenę jedzenia i sen');
+  assert(!JSON.stringify(dietOnly).includes('HEALTH_SCOPE_PAIN') && !JSON.stringify(dietOnly).includes('DAY_SCOPE_NOTE'), 'Dieta/Sen nie wysyła nieoznaczonych pozostałych sekcji');
+  const trainingOnly = X.aiContext(['training']);
+  assert(trainingOnly.areaData.training.workouts.some(item => item.name === 'TRAINING_SCOPE') && trainingOnly.areaData.training.drillNotes.some(item => item.drill === 'DRILL_SCOPE') && !JSON.stringify(trainingOnly).includes('FOOD_SCOPE'), 'obszar treningu obejmuje zapisy treningowe, ale pomija dietę');
+  const businessOnly = X.aiContext(['business']);
+  assert(businessOnly.areaData.business.todayTask === 'BUSINESS_SCOPE_TASK' && businessOnly.areaData.business.ideas.some(item => item.name === 'IDEA_SCOPE') && !JSON.stringify(businessOnly).includes('DAY_SCOPE_NOTE'), 'obszar Biznes przekazuje tylko związane z nim dane');
+  const healthOnly = X.aiContext(['health']);
+  assert(healthOnly.areaData.health.pain === 'HEALTH_SCOPE_PAIN' && healthOnly.areaData.health.injuries.some(item => item.where === 'INJURY_SCOPE') && !JSON.stringify(healthOnly).includes('FOOD_SCOPE'), 'obszar Zdrowie obejmuje wybrany dzień i pomija dietę');
+  const compassOnly = X.aiContext(['compass']);
+  assert(compassOnly.areaData.compass.direction.goal90 === 'COMPASS_SCOPE' && !JSON.stringify(compassOnly).includes('FOOD_SCOPE'), 'obszar Kompas przekazuje tylko wybrany kierunek');
+  const reviewOnly = X.aiContext(['review']);
+  assert(reviewOnly.areaData.review.weekOf === interviewDate && reviewOnly.areaData.review.saved.wins === 'REVIEW_WIN_SCOPE' && reviewOnly.areaData.review.saved.nextWeekPriorities === 'REVIEW_PRIORITY_SCOPE', 'obszar Przegląd przekazuje zapisane wygrane, lekcję i priorytety tygodnia');
+  assert(!JSON.stringify(reviewOnly).includes('FOOD_SCOPE') && !JSON.stringify(reviewOnly).includes('BUSINESS_SCOPE_TASK'), 'Przegląd nie wysyła nieoznaczonych tematów');
+  assert(new TextEncoder().encode(JSON.stringify(X.aiContext(X.AI_REVIEW_AREAS.map(area => area.id)))).byteLength <= 12_000, 'kontekst wywiadu pozostaje poniżej limitu Workera');
+  X.state.date = previousDate;
+  X.data.reminders = [];
   const localFood = X.data.foods[0];
   let onlineLookups = 0;
   ctx.fetch = async url => {
@@ -89,8 +138,20 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   assert(html.includes('Zastosuj propozycje') && html.includes('nic nie zmieni bez Twojego zatwierdzenia'), 'propozycje wymagają osobnego kliknięcia zatwierdzającego');
   X.aiChat.pendingActions = [];
 
-  const proposal = { type: 'add_goal', date, text: 'Spokojny trening' };
   ctx.window.FB = { auth: { currentUser: { getIdToken: async () => 'firebase-test-token' } } };
+  let interviewSent;
+  ctx.fetch = async (_url, options) => {
+    interviewSent = { options };
+    return { ok: true, status: 200, json: async () => ({ ok: true, reply: 'Co chcesz omówić najpierw?', actions: [], usage: { estimatedNeurons: 35 } }) };
+  };
+  X.aiChat.reviewSelection = ['day', 'diet'];
+  await X.aiStartReview();
+  const interviewPayload = JSON.parse(interviewSent.options.body);
+  assert(interviewPayload.context.interview.mode === 'guided' && interviewPayload.context.interview.selectedAreas.map(area => area.id).join(',') === 'day,diet', 'rozpoczęcie wywiadu przekazuje wybrane obszary do Workera');
+  assert(Object.keys(interviewPayload.context.areaData).join(',') === 'day,diet' && interviewPayload.messages[0].content.includes('Zacznijmy krótki wywiad'), 'wywiad wysyła tylko dane wybranych obszarów i rozpoczyna rozmowę');
+  X.aiChat.messages = []; X.aiChat.pendingActions = []; X.aiChat.reviewSelection = []; X.aiChat.reviewAreas = null;
+
+  const proposal = { type: 'add_goal', date, text: 'Spokojny trening' };
   let sent;
   ctx.fetch = async (url, options) => {
     sent = { url, options };
