@@ -1,0 +1,17 @@
+name = "lifeos-assistant"
+main = "worker.js"
+compatibility_date = "2026-11-21"
+
+[ai]
+binding = "AI"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lifeos-reminders"
+# Replace this placeholder with the database_id returned by `wrangler d1 create`.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[triggers]
+# One-minute checks preserve reminder timing; a second daily trigger prunes old delivery state.
+crons = ["* * * * *", "17 3 * * *"]

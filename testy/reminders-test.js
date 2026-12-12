@@ -27,7 +27,7 @@ const ctx = {
     getElementById: getElement, querySelectorAll: () => [], querySelector: () => null,
     addEventListener() {}, createElement: () => makeElement('x'), body: makeElement('body')
   },
-  window: { isSecureContext: true, addEventListener() {}, scrollTo() {} },
+  window: { isSecureContext: true, PushManager: function PushManager() {}, addEventListener() {}, scrollTo() {} },
   setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
   fetch: async () => ({ json: async () => ({ products: [] }) }),
   URL: { createObjectURL() { return 'blob:test'; } }, Blob: function () {}, FileReader: function () {}
@@ -38,20 +38,22 @@ vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + 
 const X = ctx.X;
 const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
 const appSource = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
+const serviceWorkerSource = fs.readFileSync(path.join(DIR, 'sw.js'), 'utf8');
 let fails = 0;
 const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAIL ') + message); if (!condition) fails++; };
 
 assert(Array.isArray(X.data.reminders), 'eski i nowe dane dostają listę przypomnień');
 assert(pageHtml.includes('id="mainNav"') && pageHtml.includes('data-to="przypomnienia"') && pageHtml.includes('>Przypomnienia</span>'), 'Przypomnienia mają widoczny przycisk na stałym pasku nawigacji');
 assert(pageHtml.includes('<strong class="top-motto-title">Trust The Process.</strong>') && pageHtml.includes('<strong class="top-motto-quote">“One missed shot isn’t the end of the world.”</strong>'), 'oba pogrubione hasła są w stałym nagłówku wspólnym dla podstron');
-assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && pageHtml.includes('app.js?v=20261121-push-multidevice-1'), 'odnośnik jest też w menu, a skrypt ma wymuszone odświeżenie cache');
+assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && pageHtml.includes('app.js?v=20261121-cloudflare-push-1'), 'odnośnik jest też w menu, a skrypt ma wymuszone odświeżenie cache');
 X.data.reminders = [];
 let html = X.screenPrzypomnienia();
 assert(html.includes('Moje przypomnienia') && html.includes('Dodaj przypomnienie'), 'ekran listy przypomnień renderuje pusty stan');
 assert(html.includes('Powiadomienia na telefonie i komputerze'), 'sekcja push informuje o obsłudze telefonu i komputera');
-assert(pageHtml.includes('platform: pushPlatform()') && !pageHtml.includes('Powiadomienia są skonfigurowane tylko dla Androida.'), 'rejestracja web push nie blokuje komputerów');
+assert(pageHtml.includes('registration.pushManager.subscribe') && pageHtml.includes("'/v1/push/subscribe'") && !pageHtml.includes('firebase-messaging.js'), 'subskrypcja używa standardowego Web Push dla Androida i desktopu');
+assert(serviceWorkerSource.includes("addEventListener('push'") && !serviceWorkerSource.includes('firebase-messaging'), 'service worker odbiera natywne zdarzenia push bez zależności od Firebase Messaging');
 ctx.navigator.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0';
-ctx.window.FB = { auth: { currentUser: { uid: 'desktop-user' } }, pushVapidConfigured: true, pushBackendDeployed: true };
+ctx.window.FB = { auth: { currentUser: { uid: 'desktop-user' } }, pushVapidConfigured: true, pushWorkerConfigured: true, pushBackendDeployed: true };
 const desktopHtml = X.screenPrzypomnienia();
 const enableButton = desktopHtml.match(/<button[^>]*data-act="pushEnable"[^>]*>/);
 assert(enableButton && !enableButton[0].includes('disabled'), 'komputer może włączyć powiadomienia w obsługiwanej przeglądarce');

@@ -4,7 +4,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const DIR = path.join(__dirname, '..');
 const APP_SRC = fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,pushNow,pullNow,syncDecision,syncMeta,syncS:()=>syncS,day,todayISO,save};';
+  '\n;globalThis.X={data,pushNow,pullNow,syncDecision,syncMeta,syncReminderSchedule,syncS:()=>syncS,day,todayISO,save};';
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -46,6 +46,17 @@ const cloudDoc = cloud => cloud['users/u1/app/data'];
   ok(D.run("syncDecision(100, {syncedTs:50, dirty:false}, true)") === 'pull', 'decyzja: w chmurze nowsze → pobierz');
   ok(D.run("syncDecision(100, {syncedTs:100, dirty:true}, true)") === 'push', 'decyzja: lokalnie nowsze → wyślij');
   ok(D.run("syncDecision(50, {syncedTs:50, dirty:false}, true)") === 'none', 'decyzja: bez zmian → nic');
+
+  // Harmonogram przypomnień trafia do Worker tylko po zmianie lub zmianie konta.
+  let reminderScheduleCalls = 0;
+  D.ctx.window.FB.pushConfigured = true;
+  D.ctx.window.FB.syncPushSchedule = async reminders => { reminderScheduleCalls++; ok(Array.isArray(reminders), 'harmonogram wysyła listę przypomnień'); };
+  D.run("data.reminders = [{id:'r1', title:'Woda', time:'08:00', repeat:'daily'}]");
+  await D.run("syncReminderSchedule('u1')");
+  await D.run("syncReminderSchedule('u1')");
+  ok(reminderScheduleCalls === 1, 'identyczny harmonogram nie generuje dodatkowego żądania do Worker');
+  await D.run("syncReminderSchedule('u2')");
+  ok(reminderScheduleCalls === 2, 'nowe konto synchronizuje swój harmonogram przypomnień');
 
   const cloud = {};
   // --- Urządzenie A: zapis offline trafia do kolejki ---

@@ -7,7 +7,13 @@ const crypto = require('node:crypto');
 const { webcrypto } = require('node:crypto');
 
 const sourcePath = path.join(__dirname, '..', 'cloudflare-worker', 'worker.js');
-const source = fs.readFileSync(sourcePath, 'utf8').replace('export default {', 'globalThis.__worker = {');
+const corePath = path.join(__dirname, '..', 'cloudflare-worker', 'push-core.js');
+const coreSource = fs.readFileSync(corePath, 'utf8').replace(/^export /gm, '');
+const workerSource = fs.readFileSync(sourcePath, 'utf8')
+  .replace(/^import \{ buildPushPayload \} from '@block65\/webcrypto-web-push';\s*/m, '')
+  .replace(/^import \{\n[\s\S]*?\n\} from '\.\/push-core\.js';\s*/m, '')
+  .replace('export default {', 'globalThis.__worker = {');
+const source = `const buildPushPayload = async () => ({ method: 'POST', headers: {}, body: new Uint8Array([1]) });\n${coreSource}\n${workerSource}`;
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const exported = publicKey.export({ format: 'jwk' });
 const jwk = { kty: exported.kty, n: exported.n, e: exported.e, kid: 'unit-test-key', alg: 'RS256', use: 'sig' };
@@ -31,6 +37,28 @@ const context = vm.createContext({
 });
 vm.runInContext(source, context, { filename: sourcePath });
 const worker = context.__worker;
+
+function makeDb() {
+  const state = { batches: [], runs: [] };
+  const db = {
+    prepare(sql) {
+      let values = [];
+      return {
+        bind(...args) { values = args; return this; },
+        async first() {
+          if (sql.includes('SELECT digest')) return null;
+          if (sql.includes('SELECT uid FROM push_subscriptions')) return null;
+          if (sql.includes('COUNT(*) AS count')) return { count: 0 };
+          return null;
+        },
+        async all() { return { results: [] }; },
+        async run() { state.runs.push({ sql, values }); return { meta: { changes: 1 } }; }
+      };
+    },
+    async batch(statements) { state.batches.push(statements); return statements.map(() => ({ success: true })); }
+  };
+  return { db, state };
+}
 
 function makeToken(overrides = {}) {
   const now = Math.floor(Date.now() / 1000);
@@ -74,6 +102,42 @@ async function main() {
   assert.equal(noAuth.status, 401);
 
   const token = makeToken();
+  const { db: pushDb, state: pushDbState } = makeDb();
+  const pushRequest = (pathname, body, bearer = token) => worker.fetch(new Request(`https://worker.test${pathname}`, {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  }), { DB: pushDb });
+
+  const pushNoAuth = await pushRequest('/v1/push/schedule', { reminders: [] }, '');
+  assert.equal(pushNoAuth.status, 401, 'push schedule requires a valid Firebase ID token');
+  const invalidSchedule = await pushRequest('/v1/push/schedule', {
+    reminders: [{ id: 'bad', title: 'Test', repeat: 'daily', time: '25:00' }]
+  });
+  assert.equal(invalidSchedule.status, 400, 'invalid reminder schedules are rejected');
+  const scheduleResponse = await pushRequest('/v1/push/schedule', { reminders: [] });
+  const scheduleBody = await scheduleResponse.json();
+  assert.equal(scheduleResponse.status, 200);
+  assert.equal(scheduleBody.ok, true);
+  assert.equal(scheduleBody.count, 0);
+  assert.equal(pushDbState.batches.length, 1, 'an authenticated schedule is stored with a D1 batch');
+
+  const p256dh = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url');
+  const authSecret = Buffer.alloc(16, 2).toString('base64url');
+  const subscribeResponse = await pushRequest('/v1/push/subscribe', {
+    subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/test-subscription', keys: { p256dh, auth: authSecret } },
+    scope: 'https://olgoes0.github.io/myos/', reminders: []
+  });
+  assert.equal(subscribeResponse.status, 200, 'native Web Push subscriptions can be registered');
+  assert.ok(pushDbState.runs.some(item => item.sql.includes('INSERT INTO push_subscriptions')));
+  const unsafeSubscription = await pushRequest('/v1/push/subscribe', {
+    subscription: { endpoint: 'https://attacker.example/collect', keys: { p256dh, auth: authSecret } },
+    reminders: []
+  });
+  assert.equal(unsafeSubscription.status, 400, 'invalid subscription endpoints are not stored');
+  const unsubscribeResponse = await pushRequest('/v1/push/unsubscribe', { endpoint: 'https://fcm.googleapis.com/fcm/send/test-subscription' });
+  assert.equal(unsubscribeResponse.status, 200);
+
   let requestedModel = '';
   let requestedOptions;
   const response = await worker.fetch(new Request('https://worker.test/v1/chat', {

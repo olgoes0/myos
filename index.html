@@ -544,17 +544,30 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
 <div id="sheet" class="sheet hidden"><div class="box" id="sheetBox"></div></div>
 
 <script type="module">
-// Firebase (logowanie + Firestore + opcjonalne powiadomienia push).
-import { firebaseConfig, webPushVapidKey, pushBackendDeployed } from './firebase-config.js';
+// Firebase is used for sign-in and cross-device app-data sync; Web Push is sent by the Cloudflare Worker.
+import { firebaseConfig, webPushVapidKey, pushBackendDeployed, cloudflareWorkerUrl } from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, doc, getDoc, setDoc, deleteDoc, getDocs, collection, query, orderBy } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-let messagingSDK = null;
-const pushPlatform = () => /Android/i.test(navigator.userAgent || '') ? 'android' : 'web';
-const loadMessagingSDK = async () => {
-  if (!messagingSDK) messagingSDK = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js');
-  return messagingSDK;
-};
+
+function vapidKeyBytes(value) {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4);
+  return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+}
+async function pushWorkerRequest(path, body, currentUser) {
+  if (!cloudflareWorkerUrl) throw new Error('Brakuje adresu Cloudflare Worker w firebase-config.js.');
+  if (!currentUser) throw new Error('Najpierw zaloguj się do Life OS.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch(`${cloudflareWorkerUrl.replace(/\/+$/, '')}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  let result = {};
+  try { result = await response.json(); } catch (error) { /* handled by the status check below */ }
+  if (!response.ok) throw new Error(result.error || `Cloudflare Worker zwrócił błąd ${response.status}.`);
+  return result;
+}
 try {
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -562,77 +575,74 @@ try {
   window.FB = {
     auth, db, doc, getDoc, setDoc, deleteDoc, getDocs, collection, query, orderBy, projectId: firebaseConfig.projectId,
     pushVapidConfigured: !!webPushVapidKey,
+    pushWorkerConfigured: !!cloudflareWorkerUrl,
     pushBackendDeployed: !!pushBackendDeployed,
-    pushConfigured: !!webPushVapidKey && !!pushBackendDeployed,
+    pushConfigured: !!webPushVapidKey && !!cloudflareWorkerUrl && !!pushBackendDeployed,
     signIn: (e, p) => signInWithEmailAndPassword(auth, e, p),
     register: (e, p) => createUserWithEmailAndPassword(auth, e, p),
     signOut: () => signOut(auth),
     onUser: cb => onAuthStateChanged(auth, cb),
-    enablePush: async () => {
-      if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Firebase.');
+    enablePush: async (reminders = []) => {
+      if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Life OS.');
       if (!webPushVapidKey) throw new Error('Brakuje publicznego klucza VAPID w firebase-config.js.');
-      if (!pushBackendDeployed) throw new Error('Serwer przypomnień Firebase nie został jeszcze wdrożony.');
+      if (!cloudflareWorkerUrl) throw new Error('Brakuje adresu Cloudflare Worker w firebase-config.js.');
+      if (!pushBackendDeployed) throw new Error('Cloudflare Worker z D1 nie został jeszcze skonfigurowany i wdrożony.');
       if (!window.isSecureContext) throw new Error('Powiadomienia web push wymagają bezpiecznego połączenia HTTPS.');
       if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) throw new Error('Ta przeglądarka nie obsługuje powiadomień.');
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
       if (permission !== 'granted') throw new Error('Nie przyznano zgody na powiadomienia w tej przeglądarce.');
-      const sdk = await loadMessagingSDK();
-      if (!await sdk.isSupported()) throw new Error('Firebase Messaging nie jest obsługiwany w tej przeglądarce.');
       const registration = await navigator.serviceWorker.ready;
-      const messaging = sdk.getMessaging(app);
-      const previousToken = localStorage.getItem('lifeos.pushToken');
-      const previousUid = localStorage.getItem('lifeos.pushUid');
-      if (previousToken && previousUid !== auth.currentUser.uid) {
-        await sdk.deleteToken(messaging);
-        localStorage.removeItem('lifeos.pushToken');
-        localStorage.removeItem('lifeos.pushUid');
+      if (!registration.pushManager) throw new Error('Ta przeglądarka nie obsługuje standardowych powiadomień Web Push.');
+      const applicationServerKey = vapidKeyBytes(webPushVapidKey);
+      let subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        const existingKey = subscription.options && subscription.options.applicationServerKey;
+        const matchesKey = existingKey && new Uint8Array(existingKey).length === applicationServerKey.length &&
+          new Uint8Array(existingKey).every((byte, index) => byte === applicationServerKey[index]);
+        if (!matchesKey) {
+          await pushWorkerRequest('/v1/push/unsubscribe', { endpoint: subscription.endpoint }, auth.currentUser).catch(() => {});
+          await subscription.unsubscribe();
+          subscription = null;
+        }
       }
-      const token = await sdk.getToken(messaging, { vapidKey: webPushVapidKey, serviceWorkerRegistration: registration });
-      if (!token) throw new Error('Firebase nie zwrócił tokenu tego urządzenia.');
-      if (previousToken && previousToken !== token && previousUid === auth.currentUser.uid) {
-        await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', encodeURIComponent(previousToken))).catch(() => {});
-      }
-      const tokenId = encodeURIComponent(token);
-      await setDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', tokenId), {
-        token, platform: pushPlatform(), scope: registration.scope, updatedAt: Date.now()
-      }, { merge: true });
-      localStorage.setItem('lifeos.pushToken', token);
+      if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      await pushWorkerRequest('/v1/push/subscribe', {
+        subscription: subscription.toJSON(), scope: registration.scope,
+        reminders: Array.isArray(reminders) ? reminders : []
+      }, auth.currentUser);
+      localStorage.setItem('lifeos.pushEnabled', '1');
       localStorage.setItem('lifeos.pushUid', auth.currentUser.uid);
-      if (!window.__lifeosOnMessage) {
-        window.__lifeosOnMessage = sdk.onMessage(messaging, payload => {
-          const n = payload.notification || {}, title = payload.data?.title || n.title || 'Life OS';
-          navigator.serviceWorker.ready.then(reg => reg.showNotification(title, {
-            body: payload.data?.body || n.body || 'Masz zaplanowane przypomnienie.',
-            icon: new URL('icon-192.png', registration.scope).href,
-            data: { url: payload.data?.url || registration.scope }
-          })).catch(() => {});
-        });
-      }
-      return token;
+      return subscription;
+    },
+    syncPushSchedule: async reminders => {
+      if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Life OS.');
+      return pushWorkerRequest('/v1/push/schedule', { reminders: Array.isArray(reminders) ? reminders : [] }, auth.currentUser);
     },
     disablePush: async () => {
-      const token = localStorage.getItem('lifeos.pushToken');
-      const tokenUid = localStorage.getItem('lifeos.pushUid');
-      if (!token) return;
+      const uid = localStorage.getItem('lifeos.pushUid');
       const errors = [];
-      if (auth.currentUser && tokenUid === auth.currentUser.uid) {
-        try { await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', encodeURIComponent(token))); }
-        catch (e) { errors.push(e); }
-      }
-      if (webPushVapidKey) {
-        try { const sdk = await loadMessagingSDK(); await sdk.deleteToken(sdk.getMessaging(app)); }
-        catch (e) { errors.push(e); }
-      }
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = registration.pushManager && await registration.pushManager.getSubscription();
+        if (subscription) {
+          if (auth.currentUser && uid === auth.currentUser.uid) {
+            try { await pushWorkerRequest('/v1/push/unsubscribe', { endpoint: subscription.endpoint }, auth.currentUser); }
+            catch (error) { errors.push(error); }
+          }
+          try { await subscription.unsubscribe(); } catch (error) { errors.push(error); }
+        }
+      } catch (error) { errors.push(error); }
+      localStorage.removeItem('lifeos.pushEnabled');
       localStorage.removeItem('lifeos.pushToken');
       localStorage.removeItem('lifeos.pushUid');
-      if (errors.length) throw new Error('Lokalne powiadomienia wyłączono, ale Firebase nie potwierdził usunięcia tokenu. Połącz się z internetem i spróbuj ponownie.');
+      if (errors.length) throw new Error('Powiadomienia wyłączono w tej przeglądarce, ale Worker nie potwierdził usunięcia urządzenia. Połącz się z internetem i spróbuj ponownie.');
     }
   };
 } catch (e) { window.FB_ERROR = e.message; }
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-push-multidevice-1" defer></script>
+<script src="app.js?v=20261121-cloudflare-push-1" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>

@@ -1,0 +1,18 @@
+{
+  "name": "lifeos-cloudflare-worker",
+  "private": true,
+  "type": "module",
+  "description": "Life OS API and free-tier D1 Web Push reminder scheduler",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node ../testy/cloudflare-worker-test.js && node --test ../testy/push-core.test.js && node test/web-push-crypto.test.mjs",
+    "generate:vapid": "node scripts/generate-vapid-keys.mjs"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "2.0.0"
+  },
+  "devDependencies": {
+    "wrangler": "4.173.1"
+  }
+}
