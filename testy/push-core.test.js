@@ -142,6 +142,32 @@ test('stores changed schedules in a bounded D1 batch with next-fire timestamps',
   assert.ok(insert.values[23] > now, 'daily reminder gets a future next-fire timestamp');
 });
 
+test('splits the 50-reminder schedule into D1 inserts below the bind-variable limit', async () => {
+  const { syncReminderSchedule, MAX_REMINDERS, MAX_REMINDERS_PER_INSERT } = await corePromise;
+  const batches = [];
+  const db = {
+    prepare(sql) {
+      const statement = { sql, values: [], bind(...values) { this.values = values; return this; }, first: async () => null };
+      return statement;
+    },
+    batch: async statements => { batches.push(statements); }
+  };
+  const reminders = Array.from({ length: MAX_REMINDERS }, (_, i) => ({
+    id: `once-${i}`, title: `Jednorazowe ${i}`, time: '10:00', repeat: 'once', date: '2027-01-01', timeZone: 'UTC'
+  }));
+  const now = Date.UTC(2026, 10, 21, 7, 0);
+  const result = await syncReminderSchedule(db, 'user-1', reminders, now);
+  assert.deepEqual(result, { unchanged: false, count: MAX_REMINDERS });
+  assert.equal(batches.length, 1);
+  const statements = batches[0];
+  const inserts = statements.filter(statement => statement.sql.startsWith('INSERT INTO reminders ('));
+  assert.equal(inserts.length, Math.ceil(MAX_REMINDERS / MAX_REMINDERS_PER_INSERT));
+  assert.ok(inserts.every(statement => statement.values.length <= MAX_REMINDERS_PER_INSERT * 13));
+  assert.equal(inserts.reduce((count, statement) => count + statement.values.length / 13, 0), MAX_REMINDERS);
+  assert.equal(statements[0].sql, 'DELETE FROM reminders WHERE uid = ?');
+  assert.ok(statements.at(-1).sql.includes('INSERT INTO reminder_schedule_versions'));
+});
+
 test('sends each due subscription once and advances a one-time reminder', async () => {
   const { runReminderSweep, zonedDateTimeToUtc } = await corePromise;
   const now = zonedDateTimeToUtc('2026-11-21', '09:30', 'UTC');

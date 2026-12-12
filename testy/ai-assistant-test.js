@@ -57,7 +57,7 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   X.aiChat.messages = oldMessages;
   assert(appSource.includes('nie dokładny licznik ani licznik całego konta Cloudflare') && appSource.includes('AI_TYPICAL_QUESTION_NEURONS'), 'UI opisuje wyłącznie lokalny szacunek i pokazuje przybliżony ekwiwalent pytań');
 
-  const date = '2026-11-22';
+  const date = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
   X.state.date = date;
   X.data.routine = [{ id: 'habit-1', name: 'Mobilność', sec: 0 }];
   X.data.sessions = [{ date, tpl: 'Siła A', duration: 35, entries: [{ name: 'Przysiad', sets: [] }] }];

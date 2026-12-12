@@ -1,4 +1,6 @@
 const MAX_REMINDERS = 50;
+// 13 bound values per reminder; keep each D1 INSERT under SQLite's variable limit.
+const MAX_REMINDERS_PER_INSERT = 5;
 const MAX_SUBSCRIPTIONS_PER_USER = 10;
 const MAX_PUSHES_PER_INVOCATION = 2;
 const GRACE_MS = 5 * 60 * 1000;
@@ -255,10 +257,11 @@ async function syncReminderSchedule(db, uid, values, now = Date.now()) {
   if (current && current.digest === digest) return { unchanged: true, count: reminders.length };
 
   const statements = [db.prepare('DELETE FROM reminders WHERE uid = ?').bind(uid)];
-  if (reminders.length) {
+  for (let offset = 0; offset < reminders.length; offset += MAX_REMINDERS_PER_INSERT) {
+    const chunk = reminders.slice(offset, offset + MAX_REMINDERS_PER_INSERT);
     const rowValues = [];
-    const placeholders = reminders.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)');
-    for (const reminder of reminders) {
+    const placeholders = chunk.map(() => '(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)');
+    for (const reminder of chunk) {
       const next = findNextOccurrence(reminder, now, GRACE_MS);
       rowValues.push(
         uid, reminder.id, reminder.title, reminder.body, reminder.time, reminder.repeat,
@@ -458,6 +461,7 @@ export {
   GRACE_MS,
   MAX_PUSHES_PER_INVOCATION,
   MAX_REMINDERS,
+  MAX_REMINDERS_PER_INSERT,
   MAX_SUBSCRIPTIONS_PER_USER,
   allowedPushEndpoint,
   dateKey,

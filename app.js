@@ -957,22 +957,47 @@ function weekSummary(mon) {
 }
 
 // === PRZYPOMNIENIA ===
+const MAX_SAVED_REMINDERS = 50;
+const REMINDER_DELIVERY_GRACE_MS = 5 * 60 * 1000;
 function reminderRepeatLabel(r) {
   if (r.repeat === 'daily') return 'codziennie';
   if (r.repeat === 'weekly') return `wybrane dni: ${(r.days || []).map(i => DNI[i]).filter(Boolean).join(' ') || '—'}`;
   return `jednorazowo${r.date ? ' · ' + shortDate(r.date) : ''}`;
 }
-function reminderExpired(r) {
-  if (r.repeat !== 'once' || !r.date || !r.time) return false;
-  const now = new Date();
-  let local = `${todayISO()}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+function reminderExpired(r, now = Date.now()) {
+  if (!r || typeof r !== 'object' || (r.repeat && r.repeat !== 'once') || !r.date || !r.time) return false;
+  const dueText = `${r.date}T${r.time}`;
+  const dueAt = Date.parse(`${dueText}:00Z`);
+  if (!Number.isFinite(dueAt) || new Date(dueAt).toISOString().slice(0, 16) !== dueText) return false;
+  const instant = new Date(now);
+  if (!Number.isFinite(instant.getTime())) return false;
+  let local = `${iso(instant)}T${pad(instant.getHours())}:${pad(instant.getMinutes())}`;
   try {
     const timeZone = r.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const parts = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(instant);
     const values = Object.fromEntries(parts.filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
-    local = `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+    local = `${String(values.year).padStart(4, '0')}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
   } catch (e) { /* awaryjnie użyj lokalnej strefy urządzenia */ }
-  return `${r.date}T${r.time}` < local;
+  const localWallAt = Date.parse(`${local}:00Z`);
+  return Number.isFinite(localWallAt) && localWallAt - dueAt > REMINDER_DELIVERY_GRACE_MS;
+}
+function reminderMatchesDate(r, date) {
+  if (!r || typeof r !== 'object' || !date) return false;
+  const repeat = r.repeat || 'once';
+  if (repeat === 'once') return r.date === date;
+  if (repeat === 'daily') return true;
+  if (repeat === 'weekly') return Array.isArray(r.days) && r.days.includes(dow(date));
+  return false;
+}
+function pruneExpiredReminders(now = Date.now()) {
+  const reminders = Array.isArray(data.reminders) ? data.reminders : [];
+  const remaining = reminders.filter(reminder => !reminderExpired(reminder, now));
+  const removed = reminders.length - remaining.length;
+  if (removed) {
+    data.reminders = remaining;
+    save();
+  }
+  return removed;
 }
 function reminderFields(r = {}) {
   const repeat = r.repeat || 'once', days = Array.isArray(r.days) ? r.days : [];
@@ -986,7 +1011,7 @@ function reminderFields(r = {}) {
         <option value="weekly" ${repeat === 'weekly' ? 'selected' : ''}>Wybrane dni</option>
       </select></div>
     </div>
-    <div id="remDateFields" class="${repeat === 'once' ? '' : 'hidden'}"><label>Data</label><input type="date" name="remDate" value="${esc(r.date || todayISO())}"></div>
+    <div id="remDateFields" class="${repeat === 'once' ? '' : 'hidden'}"><label>Data</label><input type="date" name="remDate" value="${esc(r.date || state.date || todayISO())}"></div>
     <div id="remDaysFields" class="${repeat === 'weekly' ? '' : 'hidden'}"><label>Dni tygodnia</label>
       <div class="pills">${DNI.map((n, i) => `<label class="pill"><input type="checkbox" name="remDays" value="${i}" ${days.includes(i) ? 'checked' : ''}> ${n}</label>`).join('')}</div>
     </div>
@@ -996,7 +1021,7 @@ function openReminder(id = null) {
   const old = id ? (data.reminders || []).find(r => r.id === id) : null;
   const now = new Date(Date.now() + 5 * 60 * 1000);
   const defaultTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const reminder = old || { title: '', body: '', time: defaultTime, repeat: 'once', date: todayISO(), days: [], enabled: true };
+  const reminder = old || { title: '', body: '', time: defaultTime, repeat: 'once', date: state.date || todayISO(), days: [], enabled: true };
   openSheet(`<h2>${old ? 'Edytuj przypomnienie' : 'Nowe przypomnienie'}</h2>
     ${reminderFields(reminder)}
     <div class="foot"><button class="pri full" data-act="reminderSave" data-id="${esc(old ? old.id : '')}">Zapisz przypomnienie</button><button class="full" data-act="sheetClose">Anuluj</button></div>`);
@@ -1013,7 +1038,11 @@ function readReminderForm() {
   };
 }
 function screenPrzypomnienia() {
-  const reminders = (Array.isArray(data.reminders) ? data.reminders : []).filter(r => r && typeof r === 'object')
+  pruneExpiredReminders();
+  const selectedDate = state.date || todayISO();
+  const isToday = selectedDate === todayISO();
+  const allReminders = (Array.isArray(data.reminders) ? data.reminders : []).filter(r => r && typeof r === 'object');
+  const reminders = allReminders.filter(r => reminderMatchesDate(r, selectedDate) && !reminderExpired(r))
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
   const secureContext = window.isSecureContext === true;
   const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker && !!(window && window.PushManager) && secureContext;
@@ -1050,8 +1079,18 @@ function screenPrzypomnienia() {
       </div>
     </div>`;
   }).join('');
-  const activeCount = reminders.filter(r => r.enabled !== false && !reminderExpired(r)).length;
-  return `<h1>🔔 Przypomnienia</h1><div class="sub">Ustaw co i o której mam Ci przypomnieć</div>
+  const activeCount = reminders.filter(r => r.enabled !== false).length;
+  const dateControls = `<div class="datebar">
+      <button class="ic" data-act="dayShift" data-n="-1" aria-label="poprzedni dzień">‹</button>
+      <div style="text-align:center">
+        <div class="dname">${DNI_LONG[dow(selectedDate)]}</div>
+        <div class="mut">${fmtDate(selectedDate)}${isToday ? ' · dziś' : ''}</div>
+        ${isToday ? '' : '<button class="link" data-act="dayToday">↩ wróć do dziś</button>'}
+      </div>
+      <button class="ic" data-act="dayShift" data-n="1" aria-label="następny dzień">›</button>
+    </div>`;
+  return `<h1>🔔 Przypomnienia</h1><div class="sub">Plan przypomnień na wybrany dzień</div>
+    ${dateControls}
     <div class="card push-card">
       <div class="big">Powiadomienia na telefonie i komputerze</div>
       <div class="hint">${pushMessage}</div>
@@ -1061,12 +1100,12 @@ function screenPrzypomnienia() {
       </div>
       <div class="hint">Włącz powiadomienia osobno na telefonie i komputerze, używając zgodnej przeglądarki i tego samego konta Life OS. Zgoda jest zapamiętywana dla każdej przeglądarki.</div>
     </div>
-    <div class="sec"><h2>Moje przypomnienia</h2><small>${activeCount} aktywne</small></div>
+    <div class="sec"><h2>Na wybrany dzień</h2><small>${activeCount} aktywne · ${allReminders.length}/${MAX_SAVED_REMINDERS} zapisanych</small></div>
     <div class="card">
-      ${rows || '<div class="hint">Nie ma jeszcze przypomnień. Dodaj pierwsze poniżej.</div>'}
+      ${rows || `<div class="hint">Brak przypomnień na ${esc(fmtDate(selectedDate))}.</div>`}
       <button class="pri full" data-act="reminderNew" style="margin-top:12px">＋ Dodaj przypomnienie</button>
     </div>
-    <div class="hint">Możesz ustawić przypomnienie jednorazowe, codzienne albo na wybrane dni tygodnia.</div>`;
+    <div class="hint">Lista pokazuje tylko przypomnienia przypadające na wybrany dzień. Jednorazowe wpisy usuwają się automatycznie po terminie (z 5-minutowym marginesem na dostarczenie); limit 50 dotyczy wszystkich zapisanych przypomnień, także wstrzymanych.</div>`;
 }
 function openExtra(s) {
   openSheet(`<h2>Blok jednorazowy</h2><div class="hint">${fmtDate(s)} · tylko ten dzień</div>
@@ -3854,6 +3893,7 @@ const DRAWER_GROUPS = [
 ];
 
 function render() {
+  pruneExpiredReminders();
   applyTheme();
   const appRoot = document.getElementById('app');
   const screenChanged = lastRenderedScreen !== state.screen;
@@ -4648,6 +4688,12 @@ setInterval(() => {
   const e = document.getElementById('elapsed');
   if (e && data.draft) e.textContent = fmtT(Math.floor((Date.now() - data.draft.start) / 1000));
 }, 1000);
+setInterval(() => {
+  if (pruneExpiredReminders()) render();
+}, 60_000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && pruneExpiredReminders()) render();
+});
 render();
 // Start synchronizacji: gdy moduł Firebase już działa albo po zdarzeniu fb-ready
 if (window.FB || window.FB_ERROR) syncInit(); else document.addEventListener('fb-ready', syncInit, { once: true });
