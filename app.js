@@ -3331,6 +3331,30 @@ function aiRecordUsage(usage) {
   return next;
 }
 function aiSnippet(value, max = 240) { return String(value ?? '').slice(0, max); }
+function aiCleanReply(value) {
+  const incomplete = 'Odpowiedź AI była niekompletna. Spróbuj wysłać wiadomość ponownie.';
+  const text = String(value ?? '').trim();
+  if (!text) return 'Nie dostałem odpowiedzi tekstowej.';
+  const source = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const looksLikeJson = source.startsWith('{') || source.startsWith('[') ||
+    (source.includes('{') && /"(?:reply|actions)"\s*:/.test(source));
+  if (!looksLikeJson) return text;
+  try {
+    const parsed = JSON.parse(source);
+    if (parsed && !Array.isArray(parsed)) {
+      if (typeof parsed.reply === 'string' && parsed.reply.trim()) return parsed.reply.trim();
+      if (typeof parsed.response === 'string' && parsed.response.trim()) return parsed.response.trim();
+    }
+  } catch (e) { /* tolerate a truncated reply string below, but never show the JSON envelope */ }
+  const match = source.match(/"reply"\s*:\s*"((?:\\.|[^"\\])*)/);
+  if (match) {
+    try {
+      const recovered = JSON.parse(`"${match[1]}"`).trim();
+      if (recovered) return recovered;
+    } catch (e) { /* malformed escape sequence; use the safe fallback */ }
+  }
+  return incomplete;
+}
 function aiContext() {
   const date = state.date || todayISO(), d = day(date), ev = d.ev || {};
   return {
@@ -3489,7 +3513,7 @@ async function aiSendMessage(text) {
     let result;
     try { result = await response.json(); } catch (e) { result = {}; }
     if (!response.ok) throw new Error(result.error || `Błąd połączenia z AI (${response.status}).`);
-    aiChat.messages.push({ role: 'assistant', content: String(result.reply || 'Nie dostałem odpowiedzi tekstowej.') });
+    aiChat.messages.push({ role: 'assistant', content: aiCleanReply(result.reply) });
     const rawProposed = (Array.isArray(result.actions) ? result.actions : []).map(aiNormalizeAction).filter(Boolean);
     const proposed = await Promise.all(rawProposed.map(aiPrepareAction));
     const known = new Set(aiChat.pendingActions.map(aiActionKey));

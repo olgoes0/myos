@@ -144,23 +144,105 @@ function cleanActions(value) {
   });
 }
 
-function extractText(result) {
+function contentToText(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.map(part => {
+    if (typeof part === 'string') return part;
+    if (!part || typeof part !== 'object' || (part.type && !['text', 'output_text'].includes(part.type))) return '';
+    return typeof part.text === 'string' ? part.text : '';
+  }).join('');
+}
+
+function extractText(result, depth = 0) {
+  if (depth > 3 || result == null) return '';
   if (typeof result === 'string') return result;
-  if (result && typeof result.response === 'string') return result.response;
-  const message = result && result.choices && result.choices[0] && result.choices[0].message;
-  if (message && typeof message.content === 'string') return message.content;
+  if (Array.isArray(result)) return contentToText(result);
+  if (typeof result !== 'object') return '';
+
+  const choice = Array.isArray(result.choices) ? result.choices[0] : null;
+  const message = choice && choice.message;
+  const candidates = [
+    contentToText(message && message.content),
+    contentToText(message && message.output_text),
+    contentToText(message && message.text),
+    contentToText(choice && choice.text),
+    typeof result.output_text === 'string' ? result.output_text : '',
+    typeof result.text === 'string' ? result.text : '',
+    contentToText(result.content)
+  ];
+  const text = candidates.find(candidate => candidate.trim());
+  if (text) return text;
+
+  const responseText = contentToText(result.response);
+  if (responseText.trim()) return responseText;
+  if (typeof result.result === 'string' && result.result.trim()) return result.result;
+  const nestedResult = result.result && typeof result.result === 'object' ? extractText(result.result, depth + 1) : '';
+  if (nestedResult.trim()) return nestedResult;
+  if (result.response && typeof result.response === 'object') {
+    const nestedResponse = extractText(result.response, depth + 1);
+    if (nestedResponse.trim()) return nestedResponse;
+    try { return JSON.stringify(result.response); } catch (error) { /* unsupported circular response */ }
+  }
   return '';
+}
+
+function decodeJsonStringFragment(fragment) {
+  try { return JSON.parse(`"${fragment}"`); } catch (error) {
+    let decoded = '';
+    for (let i = 0; i < fragment.length; i++) {
+      const ch = fragment[i];
+      if (ch === String.fromCharCode(92)) {
+        if (i + 1 >= fragment.length) break;
+        const next = fragment[++i];
+        const escapes = { '"': '"', '\\': '\\', '/': '/', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
+        if (Object.prototype.hasOwnProperty.call(escapes, next)) decoded += escapes[next];
+        else if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(fragment.slice(i + 1, i + 5))) {
+          decoded += String.fromCharCode(parseInt(fragment.slice(i + 1, i + 5), 16));
+          i += 4;
+        } else decoded += next;
+      } else decoded += ch;
+    }
+    return decoded;
+  }
+}
+
+function extractJsonStringField(source, key) {
+  const marker = `"${key}"`, markerIndex = source.indexOf(marker);
+  if (markerIndex < 0) return null;
+  let index = markerIndex + marker.length;
+  while (/\s/.test(source[index] || '')) index++;
+  if (source[index++] !== ':') return null;
+  while (/\s/.test(source[index] || '')) index++;
+  if (source[index++] !== '"') return null;
+  const start = index;
+  let escaped = false;
+  for (; index < source.length; index++) {
+    const ch = source[index];
+    if (escaped) { escaped = false; continue; }
+    if (ch === String.fromCharCode(92)) { escaped = true; continue; }
+    if (ch === '"') return decodeJsonStringFragment(source.slice(start, index));
+  }
+  return decodeJsonStringFragment(source.slice(start));
 }
 
 function parseAssistantJson(text) {
   const source = String(text || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  try { return JSON.parse(source); } catch (error) {
-    const start = source.indexOf('{'), end = source.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      try { return JSON.parse(source.slice(start, end + 1)); } catch (ignored) { /* fallback below */ }
-    }
-    return { reply: source, actions: [] };
+  const candidates = [source];
+  const start = source.indexOf('{'), end = source.lastIndexOf('}');
+  if (start >= 0 && end > start) candidates.push(source.slice(start, end + 1));
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch (error) { /* model may have stopped mid-JSON; recover only the human reply below */ }
   }
+  const reply = extractJsonStringField(source, 'reply');
+  if (reply !== null) return { reply, actions: [] };
+  const hasJsonEnvelope = source.startsWith('{') || source.startsWith('[') ||
+    (source.includes('{') && /"(?:reply|actions)"\s*:/.test(source));
+  if (hasJsonEnvelope) return { reply: 'Odpowiedź AI była niekompletna. Spróbuj wysłać wiadomość ponownie.', actions: [] };
+  return { reply: source, actions: [] };
 }
 
 function getUsage(result, inputText, outputText, model) {
@@ -184,7 +266,7 @@ ZASADY:
 - Możesz zaproponować jedynie akcje wymienione niżej. Niczego nie zapisujesz samodzielnie: aplikacja pokaże propozycje, a użytkownik musi je zatwierdzić.
 - Do planu na konkretny dzień użyj add_block; do stałego treningu tygodniowego nie proponuj add_block bez potwierdzenia dni.
 - Gdy użytkownik opisuje zjedzony posiłek, możesz od razu przygotować propozycję add_meal; zapis i tak wymaga osobnego kliknięcia zatwierdzenia w aplikacji. Jeśli data nie jest podana, użyj selectedDate z kontekstu.
-- Dla add_meal wymagaj jasnego rodzaju posiłku i porcji. Jeśli brakuje rodzaju posiłku lub ilości albo skład jest niejasny, zadaj jedno krótkie pytanie i na razie nie twórz akcji. Nie zgaduj gramatury ani składników.
+- Dla add_meal wymagaj jasnego rodzaju posiłku i porcji. Jeśli brakuje rodzaju posiłku lub ilości albo skład jest niejasny, zapytaj wprost o brakujące produkty, porcję lub rodzaj posiłku i na razie nie twórz akcji. Nie zgaduj gramatury ani składników; nigdy nie przedstawiaj wpisu zjedzenia jako nawyku.
 - add_meal ma przenosić wyłącznie opis pozycji i ilość, bez kalorii i makro. Aplikacja najpierw dopasuje produkty do swojej bazy, a potem spróbuje wyszukać brakujące w Open Food Facts; nie dopisuj wartości odżywczych samodzielnie.
 - Dodaj przypomnienie tylko z wyraźną godziną; jednorazowe wymaga daty, tygodniowe wymaga wybranych dni (0=poniedziałek,...,6=niedziela).
 - Nie twórz akcji, jeśli odpowiedź jest niejednoznaczna. Wtedy wpisz pytanie w reply i zwróć actions jako [].
@@ -249,13 +331,19 @@ export default {
     const inputText = inputMessages.map(item => item.content).join('\n');
 
     try {
-      const options = { messages: inputMessages, max_tokens: MAX_OUTPUT_TOKENS, temperature: 0.25 };
-      if (modelKey === 'strong') options.reasoning_effort = 'low';
+      const options = { messages: inputMessages, temperature: 0.25 };
+      if (modelKey === 'strong') {
+        options.max_tokens = MAX_OUTPUT_TOKENS;
+        options.reasoning_effort = 'low';
+      } else {
+        options.max_completion_tokens = MAX_OUTPUT_TOKENS;
+        options.chat_template_kwargs = { enable_thinking: false }; // GLM-4.7 otherwise spends this budget on hidden reasoning.
+      }
       const result = await env.AI.run(model.id, options);
       const rawText = extractText(result);
-      if (!rawText) return json({ error: 'Model nie zwrócił odpowiedzi tekstowej.' }, 502, cors);
+      if (!rawText.trim()) return json({ error: 'Model nie wygenerował odpowiedzi tekstowej. Spróbuj ponownie za chwilę.' }, 502, cors);
       const parsed = parseAssistantJson(rawText);
-      const reply = typeof parsed.reply === 'string' ? parsed.reply.slice(0, 3_000) : rawText.slice(0, 3_000);
+      const reply = typeof parsed.reply === 'string' ? parsed.reply.slice(0, 3_000) : (typeof parsed.response === 'string' ? parsed.response.slice(0, 3_000) : 'Nie udało mi się odczytać odpowiedzi. Spróbuj wysłać wiadomość ponownie.');
       const actions = cleanActions(parsed.actions);
       const usage = getUsage(result, inputText, rawText, model);
       return json({ ok: true, model: modelKey, modelId: model.id, reply, actions, usage }, 200, cors);

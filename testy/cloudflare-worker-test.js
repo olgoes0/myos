@@ -113,6 +113,8 @@ async function main() {
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), 'https://olgoes0.github.io');
   assert.equal(requestedModel, '@cf/openai/gpt-oss-120b');
   assert.equal(requestedOptions.reasoning_effort, 'low');
+  assert.equal(requestedOptions.max_tokens, 800, 'uses GPT-OSS model-specific token limit option');
+  assert.equal(requestedOptions.max_completion_tokens, undefined);
   assert.equal(body.reply, 'Jaki trening mam wpisać?');
   assert.equal(body.actions.length, 2, 'only schema-valid, allowlisted actions survive');
   assert.equal(body.actions[0].type, 'add_goal');
@@ -121,6 +123,49 @@ async function main() {
   assert.deepEqual(JSON.parse(JSON.stringify(body.usage)), {
     inputTokens: 100, outputTokens: 20, estimatedNeurons: 5, isEstimate: false
   });
+
+  let economyOptions;
+  const malformedResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { selectedDate: '2026-11-21' }, messages: [{ role: 'user', content: 'Zjadłem śniadanie.' }] })
+  }), { AI: { run: async (_model, options) => {
+    economyOptions = options;
+    return { response: '{"reply":"Świetne, zdrowe śniadanie! Czy chcesz dodać to jako stały nawyk, czy to tylko informacja o dzisiejszym dniu' };
+  } } });
+  const malformedBody = await malformedResponse.json();
+  assert.equal(economyOptions.chat_template_kwargs.enable_thinking, false, 'GLM thinking is disabled so it can return a visible answer within the token cap');
+  assert.ok(economyOptions.messages[0].content.includes('nigdy nie przedstawiaj wpisu zjedzenia jako nawyku'), 'meal entries must not be framed as recurring habits');
+  assert.equal(economyOptions.max_completion_tokens, 800, 'GLM-4.7 uses its documented completion-token limit option');
+  assert.equal(economyOptions.max_tokens, undefined);
+  assert.equal(malformedBody.reply, 'Świetne, zdrowe śniadanie! Czy chcesz dodać to jako stały nawyk, czy to tylko informacja o dzisiejszym dniu', 'truncated JSON is shown as a readable reply');
+  assert.deepEqual(JSON.parse(JSON.stringify(malformedBody.actions)), [], 'malformed JSON cannot produce actions');
+
+  const malformedNoReply = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: {}, messages: [{ role: 'user', content: 'Dopisz to.' }] })
+  }), { AI: { run: async () => ({ response: '{"actions":[' }) } });
+  const malformedNoReplyBody = await malformedNoReply.json();
+  assert.equal(malformedNoReplyBody.reply, 'Odpowiedź AI była niekompletna. Spróbuj wysłać wiadomość ponownie.');
+  assert.deepEqual(JSON.parse(JSON.stringify(malformedNoReplyBody.actions)), []);
+
+  const contentPartsResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { selectedDate: '2026-11-21' }, messages: [{ role: 'user', content: 'Dzięki.' }] })
+  }), { AI: { run: async () => ({ result: { choices: [{ message: { content: [{ type: 'text', text: '{"reply":"Proszę bardzo.","actions":[]}' }] } }] } }) } });
+  const contentPartsBody = await contentPartsResponse.json();
+  assert.equal(contentPartsBody.reply, 'Proszę bardzo.', 'content-part arrays inside a result envelope are read');
+
+  const noTextResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { selectedDate: '2026-11-21' }, messages: [{ role: 'user', content: 'Zapisz obiad.' }] })
+  }), { AI: { run: async () => ({ choices: [{ message: { content: null, reasoning_content: 'sekretne rozumowanie' }, finish_reason: 'length' }] }) } });
+  const noTextBody = await noTextResponse.json();
+  assert.equal(noTextResponse.status, 502, 'empty model output returns a retryable error');
+  assert.ok(!JSON.stringify(noTextBody).includes('sekretne rozumowanie'), 'reasoning-only content is never exposed as an assistant reply');
 
   const wrongAudience = await worker.fetch(new Request('https://worker.test/v1/chat', {
     method: 'POST',
