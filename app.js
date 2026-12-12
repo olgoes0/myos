@@ -2599,7 +2599,7 @@ function mealCard(s, id, label, drink) {
     <div class="row keep" style="justify-content:space-between;align-items:baseline;gap:8px">${head}</div>
     ${bar}
     ${items.map(it => `<div class="item">
-        <div class="grow"><div><b>${esc(it.name)}</b> <span class="mut">${it.vol ? it.vol + ' ml' : it.g + ' g'}</span>${it.src === '?' ? ' <span class="bad">brak w bazie</span>' : it.src === 'ai' ? ' <span class="mut">· AI</span>' : ''}</div>
+        <div class="grow"><div><b>${esc(it.name)}</b> <span class="mut">${it.vol ? it.vol + ' ml' : it.g + ' g'}</span>${it.src === '?' ? ' <span class="bad">brak w bazie</span>' : it.src === 'ai' ? ' <span class="mut">· AI</span>' : it.src === 'web' ? ' <span class="mut">· Open Food Facts</span>' : ''}</div>
         <div class="mut">${r0(it.kcal)} kcal · B ${r1(it.p)} · W ${r1(it.c)} · T ${r1(it.f)}</div></div>
         <button class="x" data-act="mealDel" data-s="${s}" data-m="${id}" data-id="${it.id}" aria-label="usuń">✕</button></div>`).join('')
       || `<div class="hint">${drink ? 'Nic jeszcze. Wpisz poniżej, co wypiłeś.' : 'Nic jeszcze. Wpisz poniżej, co zjadłeś.'}</div>`}
@@ -3312,6 +3312,7 @@ const AI_USAGE_KEY = 'lifeos.ai.usage.v1';
 const AI_MODEL_KEY = 'lifeos.ai.model.v1';
 const AI_FREE_DAILY_NEURONS = 10_000;
 const AI_TYPICAL_QUESTION_NEURONS = { economy: 35, strong: 130 };
+const AI_MEAL_LABELS = { sniadanie: 'Śniadanie', drugie_sniadanie: 'Drugie śniadanie', obiad: 'Obiad', podwieczorek: 'Podwieczorek', przekaska: 'Przekąska', kolacja: 'Kolacja', przed_treningiem: 'Przed treningiem', trening: 'Po treningu', przekaska_wieczorna: 'Przekąska wieczorna', plyny: 'Płyny' };
 let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '' };
 
 function aiUsageToday() {
@@ -3358,9 +3359,18 @@ function aiValidDate(value) {
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 function aiValidTime(value) { return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value); }
+function aiMealPortionIsClear(text) {
+  const part = parsePart(text), food = findFood(part.name);
+  const hasKnownPiece = !!(food && Number.isFinite(food.piece) && food.piece > 0);
+  if (!part.unit) return hasKnownPiece || (part.qty != null && part.qty > 12);
+  if (/^(?:g|gr|gram|gramów|ml|kg|l|dl)$/.test(part.unit)) return true;
+  return hasKnownPiece;
+}
 function aiNormalizeAction(action) {
   if (!action || typeof action !== 'object' || typeof action.type !== 'string') return null;
   if (action.type === 'add_goal' && aiValidDate(action.date) && typeof action.text === 'string' && action.text.trim() && action.text.length <= 240) return action;
+  if (action.type === 'add_meal' && aiValidDate(action.date) && Object.prototype.hasOwnProperty.call(AI_MEAL_LABELS, action.mealId) && Array.isArray(action.items) && action.items.length > 0 && action.items.length <= 12 &&
+      action.items.every(item => typeof item === 'string' && item.trim() && item.length <= 180 && !item.includes(String.fromCharCode(10)) && !item.includes(String.fromCharCode(13)) && aiMealPortionIsClear(item))) return action;
   if (action.type === 'add_block' && aiValidDate(action.date) && typeof action.name === 'string' && action.name.trim() && action.name.length <= 120 &&
       (!action.from || aiValidTime(action.from)) && (!action.to || aiValidTime(action.to))) return action;
   if (action.type === 'add_reminder' && typeof action.title === 'string' && action.title.trim() && action.title.length <= 120 && aiValidTime(action.time) &&
@@ -3376,6 +3386,15 @@ function aiNormalizeAction(action) {
 }
 function aiActionDescription(action) {
   if (action.type === 'add_goal') return `Cel na ${action.date}: ${action.text}`;
+  if (action.type === 'add_meal') {
+    const items = (action.preparedItems || []).map(entry => {
+      const item = entry.item || {};
+      const amount = item.vol != null ? `${item.vol} ml` : `${item.g || 0} g`;
+      const source = entry.source === 'web' ? ' · Open Food Facts' : entry.source === 'missing' ? ' · bez dopasowania online' : ' · baza Life OS';
+      return `${item.name || entry.raw} ${amount}${source}`;
+    });
+    return `Posiłek ${action.date} · ${AI_MEAL_LABELS[action.mealId]}: ${items.length ? items.join('; ') : action.items.join('; ')}`;
+  }
   if (action.type === 'add_block') return `Blok ${action.date}${action.from || action.to ? `, ${action.from || '??:??'}–${action.to || '??:??'}` : ''}: ${action.name}`;
   if (action.type === 'add_reminder') {
     const when = action.repeat === 'once' ? action.date : (action.repeat === 'daily' ? 'codziennie' : `co tydzień (${action.days.map(dayNo => DNI[dayNo]).join(', ')})`);
@@ -3395,23 +3414,24 @@ function screenAsystent() {
   const messages = aiChat.messages.map(message => `<div class="ai-message ${message.role === 'user' ? 'from-user' : 'from-ai'}"><b>${message.role === 'user' ? 'Ty' : 'Asystent'}</b><div>${esc(message.content)}</div></div>`).join('');
   const pending = aiChat.pendingActions.length ? `<div class="card ai-pending"><div class="sec" style="margin-top:0"><h2>Propozycje do zatwierdzenia</h2><small>${aiChat.pendingActions.length}</small></div>
     <ul>${aiChat.pendingActions.map(action => `<li>${esc(aiActionDescription(action))}</li>`).join('')}</ul>
+    ${aiChat.pendingActions.some(action => action.type === 'add_meal') ? '<div class="hint">Najpierw sprawdzam bazę Life OS, a przy braku dopasowania Open Food Facts. Dopasowania internetowe są oznaczone — sprawdź nazwę i wartości przed zapisem. Jeśli nie ma pewnego wyniku, pozycja zostanie oznaczona „brak w bazie”.</div>' : ''}
     <div class="row ai-actions"><button type="button" class="pri" data-act="aiApply">Zastosuj propozycje</button><button type="button" data-act="aiDiscard">Odrzuć</button></div>
     <div class="hint">Zmiany zapiszą się w Life OS dopiero po kliknięciu „Zastosuj”.</div></div>` : '';
   return `
   <h1 style="margin:6px 0 4px">🤖 Asystent Life OS</h1>
-  <p class="sub">Porozmawiaj o dniu, treningu albo przypomnieniach. Asystent najpierw pokaże propozycje — nic nie zmieni bez Twojego zatwierdzenia.</p>
-  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Po wysłaniu wiadomości do Cloudflare AI trafią treść rozmowy oraz kontekst wybranego dnia: cele, minimum, nawyki, krótkie podsumowania zapisanych treningów, plan, wieczorne podsumowanie i tytuły przypomnień. Nie wysyłamy całej bazy diety ani zdrowia. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
+  <p class="sub">Porozmawiaj o dniu, treningu, posiłkach albo przypomnieniach. Asystent najpierw pokaże propozycje — nic nie zmieni bez Twojego zatwierdzenia.</p>
+  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Po wysłaniu wiadomości do Cloudflare AI trafią treść rozmowy oraz kontekst wybranego dnia: cele, minimum, nawyki, krótkie podsumowania zapisanych treningów, plan, wieczorne podsumowanie i tytuły przypomnień. Nie wysyłamy całej bazy diety ani zdrowia. Przy brakującym produkcie do Open Food Facts trafia tylko jego nazwa. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
   <div class="card ai-controls">
     <div><label for="aiModel" style="margin-top:0">Model</label><select id="aiModel" data-chg="aiModel"><option value="economy" ${aiChat.model === 'economy' ? 'selected' : ''}>Oszczędny · GLM-4.7 Flash</option><option value="strong" ${aiChat.model === 'strong' ? 'selected' : ''}>Mocniejszy · GPT-OSS-120B</option></select></div>
     <div class="ai-usage"><div><b>Szacunkowe użycie dziś</b><span>${usage.neurons.toLocaleString('pl-PL')} / ${AI_FREE_DAILY_NEURONS.toLocaleString('pl-PL')} neuronów</span></div><div class="ai-usage-track"><i style="width:${Math.min(100, usage.neurons / AI_FREE_DAILY_NEURONS * 100)}%"></i></div><small>To tylko lokalny szacunek tej przeglądarki, nie dokładny licznik ani licznik całego konta Cloudflare. Pozostało tu ok. ${remaining.toLocaleString('pl-PL')} neuronów; rozbudowane pytania: ${questionCountText} w wybranym modelu (przy ok. ${typicalQuestion} neuronach na odpowiedź). Rzeczywisty koszt zależy od długości rozmowy i odpowiedzi. Limit odnawia się o północy UTC.</small></div>
   </div>
   ${usage.neurons >= 8000 ? '<div class="warn">Zbliżasz się do szacowanego dziennego limitu. Sprawdź dokładne zużycie w Cloudflare przed kolejnym zapytaniem.</div>' : ''}
   ${!user ? '<div class="warn">Asystent wymaga zalogowania do Life OS. Otwórz Ustawienia i zaloguj się do synchronizacji Firebase, a potem wróć tutaj.</div>' : ''}
-  ${!aiChat.messages.length ? `<div class="card ai-welcome"><div class="motivation-play" aria-hidden="true">✦</div><h2>Zróbmy krótkie podsumowanie dnia</h2><p>Zapytam Cię o plan, wykonane rzeczy i ocenę dnia. Gdy zabraknie szczegółów, dopytam.</p><button type="button" class="pri" data-act="aiStartReview" ${!user || aiChat.busy ? 'disabled' : ''}>Rozpocznij wywiad dnia</button></div>` : ''}
+  ${!aiChat.messages.length ? `<div class="card ai-welcome"><div class="motivation-play" aria-hidden="true">✦</div><h2>Zróbmy krótkie podsumowanie dnia</h2><p>Zapytam o plan, wykonane rzeczy i ocenę dnia. Możesz też opisać posiłek, a przygotuję wpis do zatwierdzenia.</p><button type="button" class="pri" data-act="aiStartReview" ${!user || aiChat.busy ? 'disabled' : ''}>Rozpocznij wywiad dnia</button></div>` : ''}
   <div class="ai-chat" aria-live="polite">${messages}${aiChat.busy ? '<div class="ai-message from-ai"><b>Asystent</b><div>Myślę…</div></div>' : ''}</div>
   ${pending}
   ${aiChat.error ? `<div class="warn" role="alert">${esc(aiChat.error)}</div>` : ''}
-  <div class="card ai-composer"><label for="aiUserMessage">Twoja wiadomość</label><textarea id="aiUserMessage" placeholder="Napisz krótko, co się dziś wydarzyło albo co dodać…" ${!user || aiChat.busy ? 'disabled' : ''}></textarea>
+  <div class="card ai-composer"><label for="aiUserMessage">Twoja wiadomość</label><textarea id="aiUserMessage" placeholder="Opisz, co zjadłeś (i ile), albo napisz, co dodać…" ${!user || aiChat.busy ? 'disabled' : ''}></textarea>
     <div class="row ai-actions"><button type="button" class="pri" data-act="aiSend" ${!user || aiChat.busy ? 'disabled' : ''}>${aiChat.busy ? 'Czekaj…' : 'Wyślij do asystenta'}</button><button type="button" data-act="aiClear" ${aiChat.busy || !aiChat.messages.length ? 'disabled' : ''}>Wyczyść rozmowę</button></div></div>
   <button type="button" class="link ai-back" data-act="go" data-to="dzis">← Wróć do Dziś</button>`;
 }
@@ -3470,10 +3490,11 @@ async function aiSendMessage(text) {
     try { result = await response.json(); } catch (e) { result = {}; }
     if (!response.ok) throw new Error(result.error || `Błąd połączenia z AI (${response.status}).`);
     aiChat.messages.push({ role: 'assistant', content: String(result.reply || 'Nie dostałem odpowiedzi tekstowej.') });
-    const proposed = (Array.isArray(result.actions) ? result.actions : []).map(aiNormalizeAction).filter(Boolean);
-    const known = new Set(aiChat.pendingActions.map(action => JSON.stringify(action)));
+    const rawProposed = (Array.isArray(result.actions) ? result.actions : []).map(aiNormalizeAction).filter(Boolean);
+    const proposed = await Promise.all(rawProposed.map(aiPrepareAction));
+    const known = new Set(aiChat.pendingActions.map(aiActionKey));
     for (const action of proposed) {
-      const key = JSON.stringify(action);
+      const key = aiActionKey(action);
       if (!known.has(key) && aiChat.pendingActions.length < 8) { aiChat.pendingActions.push(action); known.add(key); }
     }
     aiRecordUsage(result.usage);
@@ -3488,7 +3509,7 @@ function aiStartReview() {
   aiChat.messages = [];
   aiChat.pendingActions = [];
   aiChat.error = '';
-  aiSendMessage('Przeprowadź mnie przez krótkie podsumowanie wybranego dnia. Zadawaj po jednym krótkim pytaniu. Omów plan, cele i minimum, moje nawyki/rutynę, trening lub koszykówkę, istniejące pola wieczorne (ocena, opis, biznes, co ukradło czas) oraz zapytaj o brakujące ważne rzeczy. Uwzględnij już zapisane odpowiedzi i nie pytaj o nie ponownie. Jeśli chcę coś uzupełnić w Life OS, dopytaj o brakujące szczegóły i pokaż propozycje dopiero po moim potwierdzeniu.');
+  aiSendMessage('Przeprowadź mnie przez krótkie podsumowanie wybranego dnia. Zadawaj po jednym krótkim pytaniu. Omów plan, cele i minimum, moje nawyki/rutynę, trening lub koszykówkę, istniejące pola wieczorne (ocena, opis, biznes, co ukradło czas) oraz zapytaj o brakujące ważne rzeczy. Jeśli wspomnę, co jadłem, pomóż mi przygotować wpis posiłku; nie dopytuj o dietę, jeśli jej nie poruszam. Uwzględnij już zapisane odpowiedzi i nie pytaj o nie ponownie. Jeśli chcę coś uzupełnić w Life OS, dopytaj o brakujące szczegóły i pokaż propozycje dopiero po moim potwierdzeniu.');
 }
 function aiSendFromComposer() {
   const input = document.getElementById('aiUserMessage');
@@ -3509,6 +3530,100 @@ function aiRequestMessages() {
   }
   return selected;
 }
+function aiActionKey(action) {
+  return JSON.stringify(action.type === 'add_meal' ? { type: action.type, date: action.date, mealId: action.mealId, items: action.items } : action);
+}
+function aiParseSingleMealItem(text) {
+  const raw = String(text || '').trim(), part = parsePart(raw), food = findFood(part.name);
+  const vol = VOL_RE.test(lc(part.unit));
+  if (!food) {
+    const g = Math.round(gramsFor({ piece: 100 }, part.qty, part.unit));
+    return { id: uid(), name: part.name || raw, raw, g, vol: vol ? g : null, kcal: 0, p: 0, c: 0, f: 0, src: '?', sugg: suggestFoods(part.name) };
+  }
+  const g = Math.round(gramsFor(food, part.qty, part.unit)), factor = g / 100;
+  return { id: uid(), name: food.name, raw, g, vol: vol ? g : null, kcal: food.kcal * factor, p: food.p * factor, c: food.c * factor, f: food.f * factor, ...extrasOf(food, factor), src: 'baza' };
+}
+function aiFoodKey(value) { return normalizeCategoryName(value).replace(/[^a-z0-9%]+/g, ' ').trim(); }
+function aiFoodNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+function aiOnlineFoodScore(query, productName) {
+  const queryKey = aiFoodKey(query), productKey = aiFoodKey(productName);
+  const queryTokens = queryKey.split(/\s+/).filter(Boolean), productTokens = productKey.split(/\s+/).filter(Boolean);
+  if (!queryKey || !productKey || !queryTokens.length) return 0;
+  if (queryTokens.length === 1) return productKey === queryKey ? 1 : 0;
+  const matched = queryTokens.filter(token => productTokens.some(candidate => candidate === token ||
+    (Math.min(token.length, candidate.length) >= 5 && token.slice(0, 5) === candidate.slice(0, 5)))).length;
+  return matched / queryTokens.length;
+}
+const aiFoodSearchCache = new Map();
+async function aiFindOnlineFood(query) {
+  const search = String(query || '').trim(), cacheKey = aiFoodKey(search);
+  if (!cacheKey) return null;
+  if (aiFoodSearchCache.has(cacheKey)) return aiFoodSearchCache.get(cacheKey);
+  const url = 'https://world.openfoodfacts.org/cgi/search.pl?search_simple=1&action=process&json=1&page_size=10&fields=product_name,brands,nutriments&search_terms=' + encodeURIComponent(search);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 7_000) : null;
+  try {
+    const response = await fetch(url, controller ? { signal: controller.signal } : {});
+    if (!response.ok) throw new Error('Open Food Facts search failed');
+    const result = await response.json(), products = Array.isArray(result.products) ? result.products : [];
+    const matches = products.map(product => {
+      const nutrients = product && product.nutriments || {};
+      const values = ['energy-kcal_100g', 'proteins_100g', 'carbohydrates_100g', 'fat_100g'].map(key => aiFoodNumber(nutrients[key]));
+      return { product, nutrients, values, score: aiOnlineFoodScore(search, product && product.product_name) };
+    }).filter(match => match.product && typeof match.product.product_name === 'string' && match.score === 1 && match.values.every(value => value !== null));
+    matches.sort((a, b) => {
+      const exactA = aiFoodKey(a.product.product_name) === cacheKey ? 1 : 0;
+      const exactB = aiFoodKey(b.product.product_name) === cacheKey ? 1 : 0;
+      return exactB - exactA || b.score - a.score;
+    });
+    const found = matches[0] || null;
+    aiFoodSearchCache.set(cacheKey, found);
+    return found;
+  } catch (error) {
+    aiFoodSearchCache.set(cacheKey, null);
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+function aiMakeOnlineMealItem(raw, found) {
+  const base = aiParseSingleMealItem(raw), n = found.nutrients, factor = base.g / 100;
+  const [kcal, protein, carbs, fat] = found.values;
+  const brand = String(found.product.brands || '').split(',')[0].trim();
+  const name = `${found.product.product_name}${brand && !found.product.product_name.toLowerCase().includes(brand.toLowerCase()) ? ` (${brand})` : ''}`.slice(0, 180);
+  const item = { id: uid(), name, raw, g: base.g, vol: base.vol, kcal: kcal * factor, p: protein * factor, c: carbs * factor, f: fat * factor, src: 'web' };
+  for (const [field, key] of [['fib', 'fiber_100g'], ['sug', 'sugars_100g'], ['sat', 'saturated-fat_100g'], ['salt', 'salt_100g']]) {
+    const value = aiFoodNumber(n[key]);
+    if (value !== null) item[field] = value * factor;
+  }
+  return item;
+}
+async function aiPrepareAction(action) {
+  if (action.type !== 'add_meal') return action;
+  const preparedItems = await Promise.all(action.items.map(async raw => {
+    const local = aiParseSingleMealItem(raw);
+    if (local.src !== '?') return { raw, item: local, source: 'local' };
+    const part = parsePart(raw), found = await aiFindOnlineFood(part.name);
+    return found ? { raw, item: aiMakeOnlineMealItem(raw, found), source: 'web' } : { raw, item: local, source: 'missing' };
+  }));
+  return { ...action, preparedItems };
+}
+function aiApprovedMealItem(raw, prepared) {
+  if (!prepared || prepared.raw !== raw || prepared.source !== 'web' || !prepared.item) return aiParseSingleMealItem(raw);
+  const item = prepared.item, grams = aiFoodNumber(item.g), kcal = aiFoodNumber(item.kcal), protein = aiFoodNumber(item.p), carbs = aiFoodNumber(item.c), fat = aiFoodNumber(item.f);
+  if (typeof item.name !== 'string' || !item.name.trim() || grams === null || grams <= 0 || grams > 20_000 ||
+      [kcal, protein, carbs, fat].some(value => value === null || value > 100_000)) return aiParseSingleMealItem(raw);
+  const safe = { id: uid(), name: aiSnippet(item.name, 180), raw, g: Math.round(grams), vol: aiFoodNumber(item.vol), kcal, p: protein, c: carbs, f: fat, src: 'web' };
+  for (const key of EXTRA_KEYS) {
+    const value = aiFoodNumber(item[key]);
+    if (value !== null && value <= 100_000) safe[key] = value;
+  }
+  return safe;
+}
 function aiApplyAction(action) {
   const safe = aiNormalizeAction(action);
   if (!safe) return false;
@@ -3516,6 +3631,18 @@ function aiApplyAction(action) {
     const d = day(safe.date);
     if (d.goals.some(goal => String(goal.t || '').trim().toLowerCase() === safe.text.trim().toLowerCase())) return false;
     d.goals.push({ id: uid(), t: safe.text.trim(), done: false });
+    return true;
+  }
+  if (safe.type === 'add_meal') {
+    const d = day(safe.date), diet = d.diet || (d.diet = {});
+    const items = safe.items.map((raw, index) => aiApprovedMealItem(raw, Array.isArray(safe.preparedItems) ? safe.preparedItems[index] : null));
+    diet.meals = diet.meals || {};
+    diet.meals[safe.mealId] = (diet.meals[safe.mealId] || []).concat(items);
+    if (safe.mealId !== 'plyny') {
+      const categories = dayMeals(safe.date).map(item => ({ ...item }));
+      if (!categories.some(item => item.id === safe.mealId)) categories.push({ id: safe.mealId, name: AI_MEAL_LABELS[safe.mealId] });
+      diet.mealList = categories;
+    }
     return true;
   }
   if (safe.type === 'add_block') {

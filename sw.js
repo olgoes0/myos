@@ -1,7 +1,7 @@
 // === SERVICE WORKER: offline cache + Firebase push ===
 // Sieć ma pierwszeństwo, cache pozwala otworzyć aplikację offline.
-const CACHE = 'lifeos-v39';
-const FILES = ['./', './index.html', './app.js?v=20261121-ai-assistant-1', './produkty.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './firebase-config.js'];
+const CACHE = 'lifeos-v40';
+const FILES = ['./', './index.html', './app.js?v=20261121-ai-meals-1', './produkty.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './firebase-config.js'];
 
 // Firebase Messaging działa w tym samym workerze co cache/offline.
 // Konfiguracja klienta Firebase jest publiczna; nigdy nie umieszczaj tu klucza Admin SDK.

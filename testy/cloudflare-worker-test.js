@@ -97,6 +97,9 @@ async function main() {
           reply: 'Jaki trening mam wpisać?',
           actions: [
             { type: 'add_goal', date: '2026-11-22', text: 'Rzuty' },
+            { type: 'add_meal', date: '2026-11-22', mealId: 'sniadanie', items: ['2 jajka', '2 kromki chleba'] },
+            { type: 'add_meal', date: '2026-11-22', mealId: 'dowolny', items: ['1 produkt'] },
+            { type: 'add_meal', date: '2026-11-22', mealId: 'obiad', items: ['1 produkt' + String.fromCharCode(10) + 'więcej'] },
             { type: 'add_reminder', title: 'Bez godziny', repeat: 'once', date: '2026-11-22' },
             { type: 'unknown_action', date: '2026-11-22' }
           ]
@@ -111,8 +114,10 @@ async function main() {
   assert.equal(requestedModel, '@cf/openai/gpt-oss-120b');
   assert.equal(requestedOptions.reasoning_effort, 'low');
   assert.equal(body.reply, 'Jaki trening mam wpisać?');
-  assert.equal(body.actions.length, 1, 'only schema-valid, allowlisted actions survive');
+  assert.equal(body.actions.length, 2, 'only schema-valid, allowlisted actions survive');
   assert.equal(body.actions[0].type, 'add_goal');
+  assert.equal(body.actions[1].type, 'add_meal');
+  assert.deepEqual(JSON.parse(JSON.stringify(body.actions[1])), { type: 'add_meal', date: '2026-11-22', mealId: 'sniadanie', items: ['2 jajka', '2 kromki chleba'] });
   assert.deepEqual(JSON.parse(JSON.stringify(body.usage)), {
     inputTokens: 100, outputTokens: 20, estimatedNeurons: 5, isEstimate: false
   });
