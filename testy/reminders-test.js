@@ -27,7 +27,7 @@ const ctx = {
     getElementById: getElement, querySelectorAll: () => [], querySelector: () => null,
     addEventListener() {}, createElement: () => makeElement('x'), body: makeElement('body')
   },
-  window: { addEventListener() {}, scrollTo() {} },
+  window: { isSecureContext: true, addEventListener() {}, scrollTo() {} },
   setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
   fetch: async () => ({ json: async () => ({ products: [] }) }),
   URL: { createObjectURL() { return 'blob:test'; } }, Blob: function () {}, FileReader: function () {}
@@ -44,11 +44,22 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
 assert(Array.isArray(X.data.reminders), 'eski i nowe dane dostają listę przypomnień');
 assert(pageHtml.includes('id="mainNav"') && pageHtml.includes('data-to="przypomnienia"') && pageHtml.includes('>Przypomnienia</span>'), 'Przypomnienia mają widoczny przycisk na stałym pasku nawigacji');
 assert(pageHtml.includes('<strong class="top-motto-title">Trust The Process.</strong>') && pageHtml.includes('<strong class="top-motto-quote">“One missed shot isn’t the end of the world.”</strong>'), 'oba pogrubione hasła są w stałym nagłówku wspólnym dla podstron');
-assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && pageHtml.includes('app.js?v=20261121-ai-response-2'), 'odnośnik jest też w menu, a skrypt ma wymuszone odświeżenie cache');
+assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && pageHtml.includes('app.js?v=20261121-push-multidevice-1'), 'odnośnik jest też w menu, a skrypt ma wymuszone odświeżenie cache');
 X.data.reminders = [];
 let html = X.screenPrzypomnienia();
 assert(html.includes('Moje przypomnienia') && html.includes('Dodaj przypomnienie'), 'ekran listy przypomnień renderuje pusty stan');
-assert(html.includes('Otwórz Life OS w Chrome na Androidzie') === false, 'Android nie dostaje komunikatu o wersji desktopowej');
+assert(html.includes('Powiadomienia na telefonie i komputerze'), 'sekcja push informuje o obsłudze telefonu i komputera');
+assert(pageHtml.includes('platform: pushPlatform()') && !pageHtml.includes('Powiadomienia są skonfigurowane tylko dla Androida.'), 'rejestracja web push nie blokuje komputerów');
+ctx.navigator.userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0';
+ctx.window.FB = { auth: { currentUser: { uid: 'desktop-user' } }, pushVapidConfigured: true, pushBackendDeployed: true };
+const desktopHtml = X.screenPrzypomnienia();
+const enableButton = desktopHtml.match(/<button[^>]*data-act="pushEnable"[^>]*>/);
+assert(enableButton && !enableButton[0].includes('disabled'), 'komputer może włączyć powiadomienia w obsługiwanej przeglądarce');
+ctx.window.isSecureContext = false;
+const insecureHtml = X.screenPrzypomnienia();
+const insecureButton = insecureHtml.match(/<button[^>]*data-act="pushEnable"[^>]*>/);
+assert(insecureButton && insecureButton[0].includes('disabled'), 'push is disabled outside a secure HTTPS context');
+ctx.window.isSecureContext = true;
 
 X.openReminder();
 html = getElement('sheetBox').innerHTML;

@@ -550,6 +550,7 @@ import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, doc, getDoc, setDoc, deleteDoc, getDocs, collection, query, orderBy } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
 let messagingSDK = null;
+const pushPlatform = () => /Android/i.test(navigator.userAgent || '') ? 'android' : 'web';
 const loadMessagingSDK = async () => {
   if (!messagingSDK) messagingSDK = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js');
   return messagingSDK;
@@ -571,10 +572,10 @@ try {
       if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Firebase.');
       if (!webPushVapidKey) throw new Error('Brakuje publicznego klucza VAPID w firebase-config.js.');
       if (!pushBackendDeployed) throw new Error('Serwer przypomnień Firebase nie został jeszcze wdrożony.');
-      if (!/Android/i.test(navigator.userAgent || '')) throw new Error('Powiadomienia są skonfigurowane tylko dla Androida.');
+      if (!window.isSecureContext) throw new Error('Powiadomienia web push wymagają bezpiecznego połączenia HTTPS.');
       if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) throw new Error('Ta przeglądarka nie obsługuje powiadomień.');
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-      if (permission !== 'granted') throw new Error('Nie przyznano zgody na powiadomienia w Chrome.');
+      if (permission !== 'granted') throw new Error('Nie przyznano zgody na powiadomienia w tej przeglądarce.');
       const sdk = await loadMessagingSDK();
       if (!await sdk.isSupported()) throw new Error('Firebase Messaging nie jest obsługiwany w tej przeglądarce.');
       const registration = await navigator.serviceWorker.ready;
@@ -593,7 +594,7 @@ try {
       }
       const tokenId = encodeURIComponent(token);
       await setDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', tokenId), {
-        token, platform: 'android', scope: registration.scope, updatedAt: Date.now()
+        token, platform: pushPlatform(), scope: registration.scope, updatedAt: Date.now()
       }, { merge: true });
       localStorage.setItem('lifeos.pushToken', token);
       localStorage.setItem('lifeos.pushUid', auth.currentUser.uid);
@@ -631,7 +632,7 @@ try {
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-ai-response-2" defer></script>
+<script src="app.js?v=20261121-push-multidevice-1" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>

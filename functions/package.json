@@ -1,7 +1,7 @@
 {
   "name": "lifeos-reminder-functions",
   "private": true,
-  "description": "Server-side Android push reminders for Life OS",
+  "description": "Server-side web push reminders for Life OS",
   "main": "index.js",
   "engines": {
     "node": "22"

@@ -12,7 +12,7 @@ export const firebaseConfig = {
 };
 
 // Public VAPID key from Firebase Console → Project settings → Cloud Messaging.
-// Fill this in before enabling web push on Android; it is not a private server key.
+// Fill this in before enabling web push on a phone or computer; it is not a private server key.
 export const webPushVapidKey = "";
 
 // Set true only after the scheduled Cloud Function is deployed to this Firebase project.

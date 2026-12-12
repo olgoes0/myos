@@ -6,6 +6,7 @@ const { FieldValue, Timestamp, getFirestore } = require('firebase-admin/firestor
 const { getMessaging } = require('firebase-admin/messaging');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { dueOccurrence } = require('./scheduler-core');
+const { isSupportedPushToken } = require('./push-core');
 
 initializeApp();
 const db = getFirestore();
@@ -92,10 +93,7 @@ async function sendReminder(userRef, reminder, occurrence, tokenDocs) {
   const claim = await claimDelivery(stateRef, reminder.id, occurrence.occurrenceKey, now);
   if (!claim.claimed) return { sent: 0, skipped: true };
 
-  const available = tokenDocs.filter(snapshot => {
-    const value = snapshot.data();
-    return value && value.platform === 'android' && typeof value.token === 'string' && value.token.length > 0;
-  });
+  const available = tokenDocs.filter(snapshot => isSupportedPushToken(snapshot.data()));
   const alreadySent = new Set(claim.successTokenIds);
   const pending = available.filter(snapshot => !alreadySent.has(snapshot.id));
   if (!pending.length) {
@@ -132,11 +130,8 @@ async function sendReminder(userRef, reminder, occurrence, tokenDocs) {
     const latest = await stateRef.get();
     const successfulIds = new Set(latest.exists && Array.isArray(latest.data().successTokenIds) ? latest.data().successTokenIds : []);
     const currentTokens = await userRef.collection('pushTokens').get();
-    const remainingAndroidTokens = currentTokens.docs.filter(snapshot => {
-      const value = snapshot.data();
-      return value && value.platform === 'android' && typeof value.token === 'string' && value.token.length > 0;
-    });
-    const complete = remainingAndroidTokens.length > 0 && remainingAndroidTokens.every(snapshot => successfulIds.has(snapshot.id));
+    const remainingPushTokens = currentTokens.docs.filter(snapshot => isSupportedPushToken(snapshot.data()));
+    const complete = remainingPushTokens.length > 0 && remainingPushTokens.every(snapshot => successfulIds.has(snapshot.id));
     await releaseDelivery(stateRef, occurrence.occurrenceKey, { sent: complete });
     return { sent, errors, complete };
   } catch (error) {
@@ -173,10 +168,7 @@ exports.dispatchReminders = onSchedule({
       dueCount += due.length;
 
       const tokenSnapshot = await userRef.collection('pushTokens').get();
-      const tokens = tokenSnapshot.docs.filter(snapshot => {
-        const value = snapshot.data();
-        return value && value.platform === 'android' && typeof value.token === 'string' && value.token.length > 0;
-      });
+      const tokens = tokenSnapshot.docs.filter(snapshot => isSupportedPushToken(snapshot.data()));
       if (!tokens.length) continue;
 
       for (const { reminder, occurrence } of due) {

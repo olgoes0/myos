@@ -1015,8 +1015,8 @@ function readReminderForm() {
 function screenPrzypomnienia() {
   const reminders = (Array.isArray(data.reminders) ? data.reminders : []).filter(r => r && typeof r === 'object')
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  const android = /Android/i.test(navigator.userAgent || '');
-  const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker;
+  const secureContext = window.isSecureContext === true;
+  const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker && secureContext;
   const permission = supported ? Notification.permission : 'unsupported';
   const currentUid = window.FB && window.FB.auth && window.FB.auth.currentUser ? window.FB.auth.currentUser.uid : '';
   const loggedIn = !!currentUid;
@@ -1024,15 +1024,14 @@ function screenPrzypomnienia() {
   const pushBackendDeployed = !!(window.FB && window.FB.pushBackendDeployed);
   const pushConfigured = pushVapidConfigured && pushBackendDeployed;
   const registered = !!localStorage.getItem('lifeos.pushToken') && localStorage.getItem('lifeos.pushUid') === currentUid;
-  const canEnable = android && supported && loggedIn && pushConfigured && permission !== 'denied';
-  const pushMessage = !android ? 'Otwórz Life OS w Chrome na Androidzie, aby włączyć powiadomienia na telefonie.'
-    : !supported ? 'Ta przeglądarka nie obsługuje powiadomień web push.'
-      : !loggedIn ? 'Zaloguj się na konto Firebase, aby przypomnienia były przypisane do Twojego konta.'
-        : !pushVapidConfigured ? 'Brakuje publicznego klucza VAPID z Firebase Cloud Messaging.'
-          : !pushBackendDeployed ? 'Serwer przypomnień nie został wdrożony. Powiadomienia push nie są jeszcze wysyłane.'
-            : permission === 'denied' ? 'Powiadomienia są zablokowane w ustawieniach Chrome dla tej strony.'
-              : registered ? 'Powiadomienia są włączone na tym urządzeniu Android.'
-                : 'Włącz zgodę na powiadomienia na tym Androidzie.';
+  const canEnable = supported && loggedIn && pushConfigured && permission !== 'denied';
+  const pushMessage = !supported ? 'Ta przeglądarka nie obsługuje powiadomień web push albo strona nie działa przez HTTPS.'
+    : !loggedIn ? 'Zaloguj się na konto Firebase, aby przypomnienia były przypisane do Twojego konta.'
+      : !pushVapidConfigured ? 'Brakuje publicznego klucza VAPID z Firebase Cloud Messaging.'
+        : !pushBackendDeployed ? 'Serwer przypomnień nie został wdrożony. Powiadomienia push nie są jeszcze wysyłane.'
+          : permission === 'denied' ? 'Powiadomienia są zablokowane w ustawieniach przeglądarki dla tej strony.'
+            : registered ? 'Powiadomienia są włączone na tym urządzeniu.'
+              : 'Włącz zgodę na powiadomienia w tej przeglądarce.';
   const rows = reminders.map(r => {
     const expired = reminderExpired(r), enabled = r.enabled !== false && !expired;
     return `<div class="reminder-item ${enabled ? '' : 'off'}">
@@ -1050,13 +1049,13 @@ function screenPrzypomnienia() {
   const activeCount = reminders.filter(r => r.enabled !== false && !reminderExpired(r)).length;
   return `<h1>🔔 Przypomnienia</h1><div class="sub">Ustaw co i o której mam Ci przypomnieć</div>
     <div class="card push-card">
-      <div class="big">Powiadomienia na Androidzie</div>
+      <div class="big">Powiadomienia na telefonie i komputerze</div>
       <div class="hint">${pushMessage}</div>
-      ${android ? `<div class="row keep" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-        <button class="pri" data-act="pushEnable" ${canEnable ? '' : 'disabled'}>${registered ? 'Odśwież konfigurację' : 'Włącz powiadomienia'}</button>
-        ${registered ? '<button class="danger" data-act="pushDisable">Wyłącz na tym Androidzie</button>' : ''}
-      </div>` : ''}
-      <div class="hint">Lista przypomnień synchronizuje się z tym samym kontem Firebase co reszta danych. Powiadomienia są przypisane do urządzenia.</div>
+      <div class="row keep" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+        <button class="pri" data-act="pushEnable" ${canEnable ? '' : 'disabled'}>${registered ? 'Odśwież konfigurację' : 'Włącz na tym urządzeniu'}</button>
+        ${registered ? '<button class="danger" data-act="pushDisable">Wyłącz na tym urządzeniu</button>' : ''}
+      </div>
+      <div class="hint">Włącz powiadomienia osobno na telefonie i na komputerze, używając zgodnej przeglądarki i tego samego konta Firebase. Zgoda na powiadomienia jest zapamiętywana dla każdego urządzenia.</div>
     </div>
     <div class="sec"><h2>Moje przypomnienia</h2><small>${activeCount} aktywne</small></div>
     <div class="card">
@@ -4093,14 +4092,13 @@ const ACT = {
     save(); render();
   },
   pushEnable: async () => {
-    if (!/Android/i.test(navigator.userAgent || '')) return alert('Włącz powiadomienia, otwierając Life OS na Androidzie.');
     if (!window.FB || !window.FB.enablePush) return alert('Firebase Messaging nie jest gotowy. Odśwież stronę i spróbuj ponownie.');
-    try { await window.FB.enablePush(); render(); alert('Powiadomienia włączone na tym Androidzie.'); }
+    try { await window.FB.enablePush(); render(); alert('Powiadomienia włączone na tym urządzeniu.'); }
     catch (e) { alert('Nie udało się włączyć powiadomień: ' + (e.message || e)); }
   },
   pushDisable: async () => {
     if (!window.FB || !window.FB.disablePush) return;
-    try { await window.FB.disablePush(); render(); alert('Powiadomienia wyłączone na tym Androidzie.'); }
+    try { await window.FB.disablePush(); render(); alert('Powiadomienia wyłączone na tym urządzeniu.'); }
     catch (e) { alert('Nie udało się wyłączyć powiadomień: ' + (e.message || e)); }
   },
   evOk: el => { day(state.date).ev.ok = +el.dataset.v; save(); render(); },
