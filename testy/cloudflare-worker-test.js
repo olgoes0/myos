@@ -188,6 +188,26 @@ async function main() {
     inputTokens: 100, outputTokens: 20, estimatedNeurons: 5, isEstimate: false
   });
 
+  let guidedSystemPrompt = '';
+  const guidedResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'economy',
+      context: { selectedDate: '2026-11-21', interview: { mode: 'guided', selectedAreas: [{ id: 'day', label: 'Dzień i plan' }] }, areaData: { day: { goals: [] } } },
+      messages: [{ role: 'user', content: 'Zacznijmy krótki wywiad.' }]
+    })
+  }), { AI: { run: async (_model, options) => {
+    guidedSystemPrompt = options.messages[0].content;
+    return { response: JSON.stringify({ reply: 'Co udało się zrealizować?', actions: [] }) };
+  } } });
+  assert.equal(guidedResponse.status, 200, 'tryb wywiadu przechodzi przez endpoint AI');
+  assert.ok(guidedSystemPrompt.includes('pełną listą wybranych tematów') && guidedSystemPrompt.includes('tylko z pasujących danych w context.areaData'), 'Worker ogranicza wywiad do wybranych obszarów');
+  assert.ok(guidedSystemPrompt.includes('najwyżej jedno krótkie, jasne pytanie') && guidedSystemPrompt.includes('nie twórz akcji na podstawie zwykłego opisu sytuacji'), 'Worker wymusza krótkie dopytywanie bez samodzielnego tworzenia zmian');
+  assert.ok(guidedSystemPrompt.includes('co użytkownik jadł przez cały wybrany dzień') && guidedSystemPrompt.includes('cel biznesowy na 90 dni') && guidedSystemPrompt.includes('cele na 90 dni, rok i 5 lat'), 'Worker ma konkretne zakresy pytań dla diety, biznesu i Kompasu');
+  assert.ok(guidedSystemPrompt.includes('Przegląd tygodnia') && guidedSystemPrompt.includes('Podsumowanie wywiadu') && guidedSystemPrompt.includes('w 3–6 punktach'), 'po wybranych obszarach Worker przygotowuje krótkie podsumowanie');
+  assert.ok(guidedSystemPrompt.includes('Dzień i plan'), 'Worker otrzymuje etykiety zaznaczonych obszarów');
+
   let economyOptions;
   const malformedResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
     method: 'POST',
