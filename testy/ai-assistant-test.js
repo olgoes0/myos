@@ -34,7 +34,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,aiChat,aiContext,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,aiChat,aiContext,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiPrepareAction,aiParseSingleMealItem};', ctx);
 const X = ctx.X;
 const appSource = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
 const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -47,6 +47,7 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   assert(X.aiValidDate('2026-11-21') && !X.aiValidDate('2026-02-30') && !X.aiValidDate('21-11-2026'), 'walidacja dat odrzuca niepoprawne i nieistniejące dni');
   assert(X.aiValidTime('23:59') && !X.aiValidTime('24:00') && !X.aiValidTime('9:30'), 'walidacja godzin wymaga formatu HH:MM');
   assert(X.aiNormalizeAction({ type: 'add_goal', date: '2026-11-21', text: 'Trening' }) !== null && X.aiNormalizeAction({ type: 'delete_everything' }) === null, 'front-end dopuszcza wyłącznie poprawne, allowlistowane propozycje');
+  assert(X.aiNormalizeAction({ type: 'add_meal', date: '2026-11-21', mealId: 'sniadanie', items: ['2 jajka'] }) !== null && X.aiNormalizeAction({ type: 'add_meal', date: '2026-11-21', mealId: 'inne', items: ['2 jajka'] }) === null && X.aiNormalizeAction({ type: 'add_meal', date: '2026-11-21', mealId: 'obiad', items: ['Produkt z kosmosu'] }) === null, 'propozycje posiłków walidują datę, kategorię i brakujące porcje');
   assert(X.aiNormalizeAction({ type: 'add_reminder', title: 'Woda', time: '09:00', repeat: 'weekly', days: [0, 4] }) !== null && X.aiNormalizeAction({ type: 'add_reminder', title: 'Woda', time: '09:00', repeat: 'weekly', days: [] }) === null, 'propozycje przypomnień sprawdzają tryb i dni tygodnia');
   const oldMessages = X.aiChat.messages;
   X.aiChat.messages = Array.from({ length: 14 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'ą'.repeat(4_000) }));
@@ -62,6 +63,24 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   const context = X.aiContext();
   assert(context.selectedDate === date && context.habits.some(item => item.label === 'Mobilność' && item.done), 'kontekst wysyła wybraną datę i statusy nawyków');
   assert(context.workouts.some(item => item.name === 'Siła A' && item.exercises.includes('Przysiad')), 'kontekst uwzględnia krótkie podsumowanie zapisanego ćwiczenia');
+  const localFood = X.data.foods[0];
+  let onlineLookups = 0;
+  ctx.fetch = async url => {
+    onlineLookups++;
+    assert(url.includes('world.openfoodfacts.org') && url.includes('Nap%C3%B3j%20owsiany%20testowy'), 'wyszukiwarka przekazuje do Open Food Facts tylko nazwę brakującego produktu');
+    return { ok: true, json: async () => ({ products: [{ product_name: 'Napój owsiany testowy', brands: 'Owsiany', nutriments: { 'energy-kcal_100g': 45, proteins_100g: 1.2, carbohydrates_100g: 6.5, fat_100g: 1.5, fiber_100g: 0.7, sugars_100g: 3.2, 'saturated-fat_100g': 0.2, salt_100g: 0.1 } }] }) };
+  };
+  const localMeal = await X.aiPrepareAction({ type: 'add_meal', date, mealId: 'sniadanie', items: [`100 g ${localFood.name}`] });
+  assert(localMeal.preparedItems[0].source === 'local' && onlineLookups === 0, 'najpierw sprawdzana jest lokalna baza produktów');
+  const onlineMeal = await X.aiPrepareAction({ type: 'add_meal', date, mealId: 'obiad', items: ['250 ml Napój owsiany testowy'] });
+  assert(onlineMeal.preparedItems[0].source === 'web' && onlineMeal.preparedItems[0].item.src === 'web' && onlineMeal.preparedItems[0].item.kcal === 112.5, 'brakujący produkt dopasowany online dostaje makro przeliczone na porcję');
+  assert(X.aiActionDescription(onlineMeal).includes('Open Food Facts') && !X.data.days[date].diet.meals, 'propozycja wskazuje źródło online i nie zapisuje nic przed zatwierdzeniem');
+  ctx.fetch = async () => ({ ok: true, json: async () => ({ products: [] }) });
+  const notFoundMeal = await X.aiPrepareAction({ type: 'add_meal', date, mealId: 'kolacja', items: ['80 g Produkt którego nie ma test'] });
+  assert(notFoundMeal.preparedItems[0].source === 'missing' && notFoundMeal.preparedItems[0].item.src === '?', 'brak dopasowania internetowego nie dostaje zmyślonych kalorii');
+  X.aiChat.pendingActions = [onlineMeal];
+  X.ACT.aiApply();
+  assert(X.data.days[date].diet.meals.obiad[0].src === 'web' && X.data.days[date].diet.meals.obiad[0].name.includes('Napój owsiany'), 'zatwierdzenie zapisuje dopasowany produkt w odpowiednim posiłku');
   X.aiChat.pendingActions = [{ type: 'add_goal', date, text: 'Testowa propozycja' }];
   const html = X.screenAsystent();
   assert(html.includes('Pozostało tu ok.') && html.includes('rozbudowane pytania:'), 'ekran prezentuje licznik neuronów i przybliżony pozostały budżet pytań');
