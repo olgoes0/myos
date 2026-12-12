@@ -34,7 +34,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,aiChat,aiContext,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiPrepareAction,aiParseSingleMealItem};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,aiChat,aiContext,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiPrepareAction,aiParseSingleMealItem,aiCleanReply};', ctx);
 const X = ctx.X;
 const appSource = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
 const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -46,6 +46,8 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && appSource.includes('asystent: \'<svg'), 'asystent jest w menu bocznym z własną ikoną');
   assert(X.aiValidDate('2026-11-21') && !X.aiValidDate('2026-02-30') && !X.aiValidDate('21-11-2026'), 'walidacja dat odrzuca niepoprawne i nieistniejące dni');
   assert(X.aiValidTime('23:59') && !X.aiValidTime('24:00') && !X.aiValidTime('9:30'), 'walidacja godzin wymaga formatu HH:MM');
+  assert(X.aiCleanReply('{"reply":"Zwykła odpowiedź.","actions":[]}') === 'Zwykła odpowiedź.' && X.aiCleanReply('{"reply":"Świetne, zdrowe śniadanie! Czy chcesz dodać to jako stały nawyk, czy to tylko informacja o dzisiejszym dniu') === 'Świetne, zdrowe śniadanie! Czy chcesz dodać to jako stały nawyk, czy to tylko informacja o dzisiejszym dniu', 'UI odzyskuje tekst z poprawnego i uciętego JSON zamiast pokazywać surowy obiekt');
+  assert(X.aiCleanReply('{"actions":[') === 'Odpowiedź AI była niekompletna. Spróbuj wysłać wiadomość ponownie.', 'UI ukrywa nieczytelny lub ucięty JSON bez pola reply');
   assert(X.aiNormalizeAction({ type: 'add_goal', date: '2026-11-21', text: 'Trening' }) !== null && X.aiNormalizeAction({ type: 'delete_everything' }) === null, 'front-end dopuszcza wyłącznie poprawne, allowlistowane propozycje');
   assert(X.aiNormalizeAction({ type: 'add_meal', date: '2026-11-21', mealId: 'sniadanie', items: ['2 jajka'] }) !== null && X.aiNormalizeAction({ type: 'add_meal', date: '2026-11-21', mealId: 'inne', items: ['2 jajka'] }) === null && X.aiNormalizeAction({ type: 'add_meal', date: '2026-11-21', mealId: 'obiad', items: ['Produkt z kosmosu'] }) === null, 'propozycje posiłków walidują datę, kategorię i brakujące porcje');
   assert(X.aiNormalizeAction({ type: 'add_reminder', title: 'Woda', time: '09:00', repeat: 'weekly', days: [0, 4] }) !== null && X.aiNormalizeAction({ type: 'add_reminder', title: 'Woda', time: '09:00', repeat: 'weekly', days: [] }) === null, 'propozycje przypomnień sprawdzają tryb i dni tygodnia');
