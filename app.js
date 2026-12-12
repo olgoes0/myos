@@ -1015,24 +1015,27 @@ function readReminderForm() {
 function screenPrzypomnienia() {
   const reminders = (Array.isArray(data.reminders) ? data.reminders : []).filter(r => r && typeof r === 'object')
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  const android = /Android/i.test(navigator.userAgent || '');
-  const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker;
+  const secureContext = window.isSecureContext === true;
+  const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker && !!(window && window.PushManager) && secureContext;
   const permission = supported ? Notification.permission : 'unsupported';
   const currentUid = window.FB && window.FB.auth && window.FB.auth.currentUser ? window.FB.auth.currentUser.uid : '';
   const loggedIn = !!currentUid;
   const pushVapidConfigured = !!(window.FB && window.FB.pushVapidConfigured);
+  const pushWorkerConfigured = !!(window.FB && window.FB.pushWorkerConfigured);
   const pushBackendDeployed = !!(window.FB && window.FB.pushBackendDeployed);
-  const pushConfigured = pushVapidConfigured && pushBackendDeployed;
-  const registered = !!localStorage.getItem('lifeos.pushToken') && localStorage.getItem('lifeos.pushUid') === currentUid;
-  const canEnable = android && supported && loggedIn && pushConfigured && permission !== 'denied';
-  const pushMessage = !android ? 'Otwórz Life OS w Chrome na Androidzie, aby włączyć powiadomienia na telefonie.'
-    : !supported ? 'Ta przeglądarka nie obsługuje powiadomień web push.'
-      : !loggedIn ? 'Zaloguj się na konto Firebase, aby przypomnienia były przypisane do Twojego konta.'
-        : !pushVapidConfigured ? 'Brakuje publicznego klucza VAPID z Firebase Cloud Messaging.'
-          : !pushBackendDeployed ? 'Serwer przypomnień nie został wdrożony. Powiadomienia push nie są jeszcze wysyłane.'
-            : permission === 'denied' ? 'Powiadomienia są zablokowane w ustawieniach Chrome dla tej strony.'
-              : registered ? 'Powiadomienia są włączone na tym urządzeniu Android.'
-                : 'Włącz zgodę na powiadomienia na tym Androidzie.';
+  const pushConfigured = pushVapidConfigured && pushWorkerConfigured && pushBackendDeployed;
+  const registered = localStorage.getItem('lifeos.pushEnabled') === '1' && localStorage.getItem('lifeos.pushUid') === currentUid;
+  const scheduleSyncPending = !!syncMeta().pushScheduleDirty;
+  const canEnable = supported && loggedIn && pushConfigured && permission !== 'denied';
+  const pushMessage = !supported ? 'Ta przeglądarka nie obsługuje powiadomień web push albo strona nie działa przez HTTPS.'
+    : !loggedIn ? 'Zaloguj się do Life OS, aby przypomnienia były przypisane do Twojego konta.'
+      : !pushVapidConfigured ? 'Brakuje publicznego klucza VAPID w firebase-config.js.'
+        : !pushWorkerConfigured ? 'Brakuje adresu Cloudflare Worker w firebase-config.js.'
+          : !pushBackendDeployed ? 'Cloudflare Worker z D1 nie został jeszcze skonfigurowany i wdrożony.'
+          : permission === 'denied' ? 'Powiadomienia są zablokowane w ustawieniach przeglądarki dla tej strony.'
+            : scheduleSyncPending ? 'Harmonogram nie zsynchronizował się jeszcze z Workerem. Połącz się z internetem i użyj Synchronizuj teraz.'
+              : registered ? 'Powiadomienia są włączone na tym urządzeniu.'
+                : 'Włącz zgodę na powiadomienia w tej przeglądarce.';
   const rows = reminders.map(r => {
     const expired = reminderExpired(r), enabled = r.enabled !== false && !expired;
     return `<div class="reminder-item ${enabled ? '' : 'off'}">
@@ -1050,13 +1053,13 @@ function screenPrzypomnienia() {
   const activeCount = reminders.filter(r => r.enabled !== false && !reminderExpired(r)).length;
   return `<h1>🔔 Przypomnienia</h1><div class="sub">Ustaw co i o której mam Ci przypomnieć</div>
     <div class="card push-card">
-      <div class="big">Powiadomienia na Androidzie</div>
+      <div class="big">Powiadomienia na telefonie i komputerze</div>
       <div class="hint">${pushMessage}</div>
-      ${android ? `<div class="row keep" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-        <button class="pri" data-act="pushEnable" ${canEnable ? '' : 'disabled'}>${registered ? 'Odśwież konfigurację' : 'Włącz powiadomienia'}</button>
-        ${registered ? '<button class="danger" data-act="pushDisable">Wyłącz na tym Androidzie</button>' : ''}
-      </div>` : ''}
-      <div class="hint">Lista przypomnień synchronizuje się z tym samym kontem Firebase co reszta danych. Powiadomienia są przypisane do urządzenia.</div>
+      <div class="row keep" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+        <button class="pri" data-act="pushEnable" ${canEnable ? '' : 'disabled'}>${registered ? 'Odśwież konfigurację' : 'Włącz na tym urządzeniu'}</button>
+        ${registered ? '<button class="danger" data-act="pushDisable">Wyłącz na tym urządzeniu</button>' : ''}
+      </div>
+      <div class="hint">Włącz powiadomienia osobno na telefonie i komputerze, używając zgodnej przeglądarki i tego samego konta Life OS. Zgoda jest zapamiętywana dla każdej przeglądarki.</div>
     </div>
     <div class="sec"><h2>Moje przypomnienia</h2><small>${activeCount} aktywne</small></div>
     <div class="card">
@@ -3021,6 +3024,23 @@ function syncDecision(remoteTs, meta, hasRemote) {
 }
 let pushTimer = null;
 function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(pushNow, 700); }
+async function syncReminderSchedule(uid) {
+  const fb = window.FB;
+  if (!fb || !fb.pushConfigured || typeof fb.syncPushSchedule !== 'function' || !uid) return true;
+  const reminders = Array.isArray(data.reminders) ? data.reminders : [];
+  const signature = JSON.stringify(reminders);
+  const meta = syncMeta();
+  if (!meta.pushScheduleDirty && meta.pushScheduleUid === uid && meta.pushScheduleSignature === signature) return true;
+  try {
+    await fb.syncPushSchedule(reminders);
+    setMeta({ pushScheduleUid: uid, pushScheduleSignature: signature, pushScheduleDirty: false });
+    return true;
+  } catch (error) {
+    setMeta({ pushScheduleDirty: true });
+    console.warn('Nie udało się zsynchronizować harmonogramu przypomnień z Cloudflare.', error && (error.message || error));
+    return false;
+  }
+}
 // Wysyłka: jeden dokument users/{uid}/app/data. Zmiany offline zostają oznaczone (dirty) i wyślą się po powrocie sieci.
 async function pushNow() {
   const fb = window.FB;
@@ -3034,6 +3054,7 @@ async function pushNow() {
   const ts = Date.now(), snapLocal = syncMeta().localTs || 0;
   try {
     await fb.setDoc(fb.doc(fb.db, 'users', u.uid, 'app', 'data'), { json, updatedAt: ts });
+    await syncReminderSchedule(u.uid);
     await shareWrite(json, ts);
     const now = syncMeta();
     if ((now.localTs || 0) === snapLocal) {
@@ -3067,7 +3088,9 @@ function applyRemote(remote) {
   localStorage.setItem(KEY, JSON.stringify(data));
   const needsSchemaPush = oldKoszSchema < KOSZ_SCHEMA_VERSION && !data.koszMigrationPending;
   const needsDataPush = needsSchemaPush || oldFoodsVersion < FOOD_SCHEMA_VERSION;
-  setMeta({ dirty: needsDataPush, syncedTs: remote.updatedAt || 0, uid: window.FB.auth.currentUser.uid, localTs: Date.now() });
+  const currentUid = window.FB.auth.currentUser.uid;
+  setMeta({ dirty: needsDataPush, syncedTs: remote.updatedAt || 0, uid: currentUid, localTs: Date.now() });
+  syncReminderSchedule(currentUid);
   syncSet(needsDataPush ? 'pending' : 'synced');
   render();
   if (needsDataPush) schedulePush();
@@ -3089,6 +3112,7 @@ async function pullNow(u) {
     if (act === 'pull') return applyRemote(remote);
     setMeta({ uid: u.uid, syncedTs: meta.syncedTs || 0, dirty: !!meta.dirty });
     if (act === 'push') return pushNow();
+    await syncReminderSchedule(u.uid);
     syncSet('synced');
   } catch (e) {
     syncSet(navigator.onLine ? 'error' : 'offline', e.code || e.message);
@@ -3097,10 +3121,14 @@ async function pullNow(u) {
 function syncInit() {
   if (!window.FB) { syncSet(window.FB_ERROR ? 'nofb' : 'local'); return; }
   window.FB.onUser(u => {
+    const registeredPushUid = localStorage.getItem('lifeos.pushUid');
+    if (registeredPushUid && (!u || registeredPushUid !== u.uid) && window.FB.disablePush) {
+      window.FB.disablePush().catch(error => console.warn('Nie udało się odłączyć subskrypcji push od poprzedniego konta.', error));
+    }
     if (u) { shareLoad(u.uid); bkCloudRefresh(true); pullNow(u); }
     else { shareS = { on: false, key: null }; bkCloud = []; syncSet('local'); render(); }
   });
-  window.addEventListener('online', () => { if (syncMeta().dirty && window.FB && window.FB.auth.currentUser) pushNow(); });
+  window.addEventListener('online', () => { if ((syncMeta().dirty || syncMeta().pushScheduleDirty) && window.FB && window.FB.auth.currentUser) pushNow(); });
   window.addEventListener('offline', () => syncSet('offline'));
 }
 async function syncAuth(mode) {
@@ -4093,14 +4121,13 @@ const ACT = {
     save(); render();
   },
   pushEnable: async () => {
-    if (!/Android/i.test(navigator.userAgent || '')) return alert('Włącz powiadomienia, otwierając Life OS na Androidzie.');
-    if (!window.FB || !window.FB.enablePush) return alert('Firebase Messaging nie jest gotowy. Odśwież stronę i spróbuj ponownie.');
-    try { await window.FB.enablePush(); render(); alert('Powiadomienia włączone na tym Androidzie.'); }
+    if (!window.FB || !window.FB.enablePush) return alert('Konfiguracja powiadomień nie jest gotowa. Odśwież stronę i spróbuj ponownie.');
+    try { await window.FB.enablePush(data.reminders || []); render(); alert('Powiadomienia włączone na tym urządzeniu.'); }
     catch (e) { alert('Nie udało się włączyć powiadomień: ' + (e.message || e)); }
   },
   pushDisable: async () => {
     if (!window.FB || !window.FB.disablePush) return;
-    try { await window.FB.disablePush(); render(); alert('Powiadomienia wyłączone na tym Androidzie.'); }
+    try { await window.FB.disablePush(); render(); alert('Powiadomienia wyłączone na tym urządzeniu.'); }
     catch (e) { alert('Nie udało się wyłączyć powiadomień: ' + (e.message || e)); }
   },
   evOk: el => { day(state.date).ev.ok = +el.dataset.v; save(); render(); },
@@ -4173,8 +4200,8 @@ const ACT = {
   syncLogin: () => syncAuth('login'),
   syncRegister: () => syncAuth('register'),
   syncLogout: async () => {
-    if (window.FB && localStorage.getItem('lifeos.pushToken')) {
-      try { await window.FB.disablePush(); } catch (e) { console.warn('Nie udało się usunąć push tokenu przy wylogowaniu.', e); }
+    if (window.FB && (localStorage.getItem('lifeos.pushEnabled') === '1' || localStorage.getItem('lifeos.pushToken'))) {
+      try { await window.FB.disablePush(); } catch (e) { console.warn('Nie udało się usunąć subskrypcji Web Push przy wylogowaniu.', e); }
     }
     if (window.FB) await window.FB.signOut();
     syncSet('local'); render();

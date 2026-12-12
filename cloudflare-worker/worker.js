@@ -1,6 +1,16 @@
-// Life OS AI bridge — Cloudflare Workers AI binding must be named `AI`.
-// Paste this file into the Cloudflare dashboard's worker.js editor.
-// No API token is stored here or sent to the browser.
+// Life OS API — keeps the existing Workers AI bridge and adds native Web Push via D1.
+// Configure the AI and DB bindings in wrangler.toml. Never put VAPID private keys here.
+import { buildPushPayload } from '@block65/webcrypto-web-push';
+import {
+  allowedPushEndpoint,
+  normalizeReminders,
+  normalizeSubscription,
+  prunePushDeliveries,
+  registerPushSubscription,
+  runReminderSweep,
+  syncReminderSchedule,
+  unregisterPushSubscription
+} from './push-core.js';
 
 const PROJECT_ID = 'my-os-2c0bf';
 const JWKS_URL = 'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
@@ -284,6 +294,55 @@ Dozwolone typy akcji:
 W actions umieszczaj wyłącznie zmiany wyraźnie potwierdzone przez użytkownika. Jeśli odpowiedź wymaga doprecyzowania, najpierw zapytaj zamiast zgadywać.`;
 }
 
+async function handlePushApi(request, env, cors, pathname) {
+  if (!env || !env.DB) return json({ error: 'Brak bindingu D1 o nazwie DB.' }, 503, cors);
+  if (!request.headers.get('Origin') && request.headers.has('Sec-Fetch-Site')) return json({ error: 'Origin required' }, 403, cors);
+  const user = await verifyFirebaseIdToken(request);
+  if (!user) return json({ error: 'Zaloguj się do Life OS, aby skonfigurować powiadomienia.' }, 401, cors);
+
+  const length = Number(request.headers.get('Content-Length'));
+  if (Number.isFinite(length) && length > MAX_REQUEST_BYTES) return json({ error: 'Żądanie jest za duże.' }, 413, cors);
+  let rawBody;
+  try { rawBody = await request.text(); } catch (error) { return json({ error: 'Nie można odczytać żądania.' }, 400, cors); }
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_REQUEST_BYTES) return json({ error: 'Żądanie jest za duże.' }, 413, cors);
+  let body;
+  try { body = JSON.parse(rawBody); } catch (error) { return json({ error: 'Nieprawidłowy JSON.' }, 400, cors); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Nieprawidłowe żądanie.' }, 400, cors);
+
+  if (pathname === '/v1/push/schedule' || pathname === '/v1/push/subscribe') {
+    if (!Array.isArray(body.reminders)) return json({ error: 'Brak listy przypomnień.' }, 400, cors);
+    let reminders;
+    try { reminders = normalizeReminders(body.reminders); }
+    catch (error) { return json({ error: error.message || 'Nieprawidłowa lista przypomnień.' }, 400, cors); }
+    if (pathname === '/v1/push/subscribe') {
+      try { normalizeSubscription(body.subscription, body.scope || ''); }
+      catch (error) { return json({ error: error.message || 'Nieprawidłowa subskrypcja Web Push.' }, 400, cors); }
+    }
+    try {
+      const schedule = await syncReminderSchedule(env.DB, user.uid, reminders);
+      if (pathname === '/v1/push/schedule') return json({ ok: true, ...schedule }, 200, cors);
+      await registerPushSubscription(env.DB, user.uid, body.subscription, body.scope || '');
+      return json({ ok: true, ...schedule, subscribed: true }, 200, cors);
+    } catch (error) {
+      console.error('Nie udało się zapisać konfiguracji Web Push.', String(error && error.message || error).slice(0, 160));
+      return json({ error: 'Nie udało się zapisać konfiguracji powiadomień. Spróbuj ponownie.' }, 503, cors);
+    }
+  }
+
+  if (pathname === '/v1/push/unsubscribe') {
+    if (!allowedPushEndpoint(body.endpoint)) return json({ error: 'Nieprawidłowy adres subskrypcji.' }, 400, cors);
+    try {
+      const result = await unregisterPushSubscription(env.DB, user.uid, body.endpoint);
+      return json({ ok: true, ...result }, 200, cors);
+    } catch (error) {
+      console.error('Nie udało się usunąć subskrypcji Web Push.', String(error && error.message || error).slice(0, 160));
+      return json({ error: 'Nie udało się usunąć subskrypcji. Spróbuj ponownie.' }, 503, cors);
+    }
+  }
+
+  return json({ error: 'Not found' }, 404, cors);
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -293,7 +352,11 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
     if (request.method === 'GET' && url.pathname === '/health') {
-      return json({ ok: true, service: 'lifeos-ai', models: Object.fromEntries(Object.entries(MODEL_OPTIONS).map(([key, model]) => [key, model.id])) }, 200, cors);
+      return json({ ok: true, service: 'lifeos-ai', push: 'web-push-d1', models: Object.fromEntries(Object.entries(MODEL_OPTIONS).map(([key, model]) => [key, model.id])) }, 200, cors);
+    }
+    if (['/v1/push/schedule', '/v1/push/subscribe', '/v1/push/unsubscribe'].includes(url.pathname)) {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405, cors);
+      return handlePushApi(request, env, cors, url.pathname);
     }
     if (request.method !== 'POST' || url.pathname !== '/v1/chat') return json({ error: 'Not found' }, 404, cors);
     if (!origin && request.headers.has('Sec-Fetch-Site')) return json({ error: 'Origin required' }, 403, cors);
@@ -350,6 +413,32 @@ export default {
     } catch (error) {
       console.error('Workers AI request failed', { model: model.id, error: String(error && error.message || error).slice(0, 240) });
       return json({ error: 'Nie udało się uzyskać odpowiedzi AI. Spróbuj ponownie za chwilę.' }, 502, cors);
+    }
+  },
+
+  async scheduled(event, env) {
+    if (!env || !env.DB) {
+      console.error('Cron przypomnień: brak bindingu D1 o nazwie DB.');
+      return;
+    }
+    try {
+      if (event && event.cron === '17 3 * * *') {
+        const deleted = await prunePushDeliveries(env.DB);
+        console.info('Porządki Web Push zakończone.', { deletedDeliveries: deleted });
+        return;
+      }
+      const result = await runReminderSweep({
+        db: env.DB,
+        vapid: {
+          subject: env.VAPID_SUBJECT,
+          publicKey: env.VAPID_PUBLIC_KEY,
+          privateKey: env.VAPID_PRIVATE_KEY
+        },
+        buildPushPayload
+      });
+      if (result.sent || result.due) console.info('Cron przypomnień zakończony.', result);
+    } catch (error) {
+      console.error('Cron przypomnień nie powiódł się.', String(error && error.message || error).slice(0, 200));
     }
   }
 };

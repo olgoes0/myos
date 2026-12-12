@@ -1,6 +1,6 @@
 // === KONFIGURACJA FIREBASE (publiczna, to nie jest sekret) ===
-// Bezpieczeństwo danych zapewniają reguły Firestore, a nie ten klucz.
-// Nie wpisuj tutaj kluczy Admin SDK ani plików serviceAccount.json.
+// Firebase zapewnia logowanie i synchronizację danych. Bezpieczeństwo danych opiera się na regułach Firestore.
+// Nie wpisuj tutaj kluczy Admin SDK, VAPID private keys ani plików serviceAccount.json.
 export const firebaseConfig = {
   apiKey: "AIzaSyBP6hR00EcDnnC0CJRA6aSQqV3LE3UXlk0",
   authDomain: "my-os-2c0bf.firebaseapp.com",
@@ -11,9 +11,14 @@ export const firebaseConfig = {
   measurementId: "G-Y5HNVY2SF7"
 };
 
-// Public VAPID key from Firebase Console → Project settings → Cloud Messaging.
-// Fill this in before enabling web push on Android; it is not a private server key.
+// Public VAPID key from `npm run generate:vapid` in cloudflare-worker.
+// It is safe to publish; the matching private key belongs only in Cloudflare Worker secrets.
 export const webPushVapidKey = "";
 
-// Set true only after the scheduled Cloud Function is deployed to this Firebase project.
+// Base URL of the Cloudflare Worker which serves both the existing AI API and Web Push routes.
+// Update this if you deploy the Worker under a different workers.dev/custom domain.
+export const cloudflareWorkerUrl = "https://lifeos-assistant.olekkoz6.workers.dev";
+
+// Set true only after the Worker, D1 migration, VAPID secrets, and Cron Triggers are deployed.
+// This repository change does not deploy anything or create live Cloudflare resources.
 export const pushBackendDeployed = false;
