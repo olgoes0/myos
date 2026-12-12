@@ -1,7 +1,7 @@
 // ============================================================
 // LIFE OS – v7
 // Sekcje oznaczone "// === NAZWA ===" – po nazwie możesz prosić o zmiany.
-// Ekrany: DZIŚ · TYDZIEŃ · PRZYPOMNIENIA · KOSZ · CIAŁO · DIETA/SEN · BIZNES · KOMPAS · PRZEGLĄD · USTAWIENIA
+// Ekrany: DZIŚ · TYDZIEŃ · PRZYPOMNIENIA · KOSZ · CIAŁO · DIETA/SEN · BIZNES · KOMPAS · PRZEGLĄD · USTAWIENIA · MOTYWACJA (z nagłówka)
 // ============================================================
 
 // === STAŁE ===
@@ -824,6 +824,7 @@ function screenDzis() {
       <div class="summary-actions"><button class="pri" data-act="extraNew" data-s="${s}">＋ Blok</button><button data-act="reminderQuick">＋ Przypomnienie</button></div>
     </div>
   </div>
+  <button type="button" class="ai-day-launch" data-act="go" data-to="asystent"><span class="ai-day-icon" aria-hidden="true">✦</span><span class="ai-day-copy"><b>Podsumuj dzień z Asystentem AI</b><small>Odpowiadaj krótko — propozycje zmian zatwierdzisz przed zapisem.</small></span><span class="ai-day-arrow" aria-hidden="true">→</span></button>
   <nav class="day-jumps" aria-label="Szybkie przejście do sekcji">
     <button data-act="jumpTo" data-target="goalsSection"><span>01</span>Cele</button>
     <button data-act="jumpTo" data-target="minimumSection"><span>02</span>Minimum</button>
@@ -956,22 +957,47 @@ function weekSummary(mon) {
 }
 
 // === PRZYPOMNIENIA ===
+const MAX_SAVED_REMINDERS = 50;
+const REMINDER_DELIVERY_GRACE_MS = 5 * 60 * 1000;
 function reminderRepeatLabel(r) {
   if (r.repeat === 'daily') return 'codziennie';
   if (r.repeat === 'weekly') return `wybrane dni: ${(r.days || []).map(i => DNI[i]).filter(Boolean).join(' ') || '—'}`;
   return `jednorazowo${r.date ? ' · ' + shortDate(r.date) : ''}`;
 }
-function reminderExpired(r) {
-  if (r.repeat !== 'once' || !r.date || !r.time) return false;
-  const now = new Date();
-  let local = `${todayISO()}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+function reminderExpired(r, now = Date.now()) {
+  if (!r || typeof r !== 'object' || (r.repeat && r.repeat !== 'once') || !r.date || !r.time) return false;
+  const dueText = `${r.date}T${r.time}`;
+  const dueAt = Date.parse(`${dueText}:00Z`);
+  if (!Number.isFinite(dueAt) || new Date(dueAt).toISOString().slice(0, 16) !== dueText) return false;
+  const instant = new Date(now);
+  if (!Number.isFinite(instant.getTime())) return false;
+  let local = `${iso(instant)}T${pad(instant.getHours())}:${pad(instant.getMinutes())}`;
   try {
     const timeZone = r.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone;
-    const parts = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now);
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(instant);
     const values = Object.fromEntries(parts.filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
-    local = `${values.year}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
+    local = `${String(values.year).padStart(4, '0')}-${values.month}-${values.day}T${values.hour}:${values.minute}`;
   } catch (e) { /* awaryjnie użyj lokalnej strefy urządzenia */ }
-  return `${r.date}T${r.time}` < local;
+  const localWallAt = Date.parse(`${local}:00Z`);
+  return Number.isFinite(localWallAt) && localWallAt - dueAt > REMINDER_DELIVERY_GRACE_MS;
+}
+function reminderMatchesDate(r, date) {
+  if (!r || typeof r !== 'object' || !date) return false;
+  const repeat = r.repeat || 'once';
+  if (repeat === 'once') return r.date === date;
+  if (repeat === 'daily') return true;
+  if (repeat === 'weekly') return Array.isArray(r.days) && r.days.includes(dow(date));
+  return false;
+}
+function pruneExpiredReminders(now = Date.now()) {
+  const reminders = Array.isArray(data.reminders) ? data.reminders : [];
+  const remaining = reminders.filter(reminder => !reminderExpired(reminder, now));
+  const removed = reminders.length - remaining.length;
+  if (removed) {
+    data.reminders = remaining;
+    save();
+  }
+  return removed;
 }
 function reminderFields(r = {}) {
   const repeat = r.repeat || 'once', days = Array.isArray(r.days) ? r.days : [];
@@ -985,7 +1011,7 @@ function reminderFields(r = {}) {
         <option value="weekly" ${repeat === 'weekly' ? 'selected' : ''}>Wybrane dni</option>
       </select></div>
     </div>
-    <div id="remDateFields" class="${repeat === 'once' ? '' : 'hidden'}"><label>Data</label><input type="date" name="remDate" value="${esc(r.date || todayISO())}"></div>
+    <div id="remDateFields" class="${repeat === 'once' ? '' : 'hidden'}"><label>Data</label><input type="date" name="remDate" value="${esc(r.date || state.date || todayISO())}"></div>
     <div id="remDaysFields" class="${repeat === 'weekly' ? '' : 'hidden'}"><label>Dni tygodnia</label>
       <div class="pills">${DNI.map((n, i) => `<label class="pill"><input type="checkbox" name="remDays" value="${i}" ${days.includes(i) ? 'checked' : ''}> ${n}</label>`).join('')}</div>
     </div>
@@ -995,7 +1021,7 @@ function openReminder(id = null) {
   const old = id ? (data.reminders || []).find(r => r.id === id) : null;
   const now = new Date(Date.now() + 5 * 60 * 1000);
   const defaultTime = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const reminder = old || { title: '', body: '', time: defaultTime, repeat: 'once', date: todayISO(), days: [], enabled: true };
+  const reminder = old || { title: '', body: '', time: defaultTime, repeat: 'once', date: state.date || todayISO(), days: [], enabled: true };
   openSheet(`<h2>${old ? 'Edytuj przypomnienie' : 'Nowe przypomnienie'}</h2>
     ${reminderFields(reminder)}
     <div class="foot"><button class="pri full" data-act="reminderSave" data-id="${esc(old ? old.id : '')}">Zapisz przypomnienie</button><button class="full" data-act="sheetClose">Anuluj</button></div>`);
@@ -1012,26 +1038,33 @@ function readReminderForm() {
   };
 }
 function screenPrzypomnienia() {
-  const reminders = (Array.isArray(data.reminders) ? data.reminders : []).filter(r => r && typeof r === 'object')
+  pruneExpiredReminders();
+  const selectedDate = state.date || todayISO();
+  const isToday = selectedDate === todayISO();
+  const allReminders = (Array.isArray(data.reminders) ? data.reminders : []).filter(r => r && typeof r === 'object');
+  const reminders = allReminders.filter(r => reminderMatchesDate(r, selectedDate) && !reminderExpired(r))
     .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
-  const android = /Android/i.test(navigator.userAgent || '');
-  const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker;
+  const secureContext = window.isSecureContext === true;
+  const supported = typeof Notification !== 'undefined' && !!navigator.serviceWorker && !!(window && window.PushManager) && secureContext;
   const permission = supported ? Notification.permission : 'unsupported';
   const currentUid = window.FB && window.FB.auth && window.FB.auth.currentUser ? window.FB.auth.currentUser.uid : '';
   const loggedIn = !!currentUid;
   const pushVapidConfigured = !!(window.FB && window.FB.pushVapidConfigured);
+  const pushWorkerConfigured = !!(window.FB && window.FB.pushWorkerConfigured);
   const pushBackendDeployed = !!(window.FB && window.FB.pushBackendDeployed);
-  const pushConfigured = pushVapidConfigured && pushBackendDeployed;
-  const registered = !!localStorage.getItem('lifeos.pushToken') && localStorage.getItem('lifeos.pushUid') === currentUid;
-  const canEnable = android && supported && loggedIn && pushConfigured && permission !== 'denied';
-  const pushMessage = !android ? 'Otwórz Life OS w Chrome na Androidzie, aby włączyć powiadomienia na telefonie.'
-    : !supported ? 'Ta przeglądarka nie obsługuje powiadomień web push.'
-      : !loggedIn ? 'Zaloguj się na konto Firebase, aby przypomnienia były przypisane do Twojego konta.'
-        : !pushVapidConfigured ? 'Brakuje publicznego klucza VAPID z Firebase Cloud Messaging.'
-          : !pushBackendDeployed ? 'Serwer przypomnień nie został wdrożony. Powiadomienia push nie są jeszcze wysyłane.'
-            : permission === 'denied' ? 'Powiadomienia są zablokowane w ustawieniach Chrome dla tej strony.'
-              : registered ? 'Powiadomienia są włączone na tym urządzeniu Android.'
-                : 'Włącz zgodę na powiadomienia na tym Androidzie.';
+  const pushConfigured = pushVapidConfigured && pushWorkerConfigured && pushBackendDeployed;
+  const registered = localStorage.getItem('lifeos.pushEnabled') === '1' && localStorage.getItem('lifeos.pushUid') === currentUid;
+  const scheduleSyncPending = !!syncMeta().pushScheduleDirty;
+  const canEnable = supported && loggedIn && pushConfigured && permission !== 'denied';
+  const pushMessage = !supported ? 'Ta przeglądarka nie obsługuje powiadomień web push albo strona nie działa przez HTTPS.'
+    : !loggedIn ? 'Zaloguj się do Life OS, aby przypomnienia były przypisane do Twojego konta.'
+      : !pushVapidConfigured ? 'Brakuje publicznego klucza VAPID w firebase-config.js.'
+        : !pushWorkerConfigured ? 'Brakuje adresu Cloudflare Worker w firebase-config.js.'
+          : !pushBackendDeployed ? 'Cloudflare Worker z D1 nie został jeszcze skonfigurowany i wdrożony.'
+          : permission === 'denied' ? 'Powiadomienia są zablokowane w ustawieniach przeglądarki dla tej strony.'
+            : scheduleSyncPending ? 'Harmonogram nie zsynchronizował się jeszcze z Workerem. Połącz się z internetem i użyj Synchronizuj teraz.'
+              : registered ? 'Powiadomienia są włączone na tym urządzeniu.'
+                : 'Włącz zgodę na powiadomienia w tej przeglądarce.';
   const rows = reminders.map(r => {
     const expired = reminderExpired(r), enabled = r.enabled !== false && !expired;
     return `<div class="reminder-item ${enabled ? '' : 'off'}">
@@ -1046,23 +1079,33 @@ function screenPrzypomnienia() {
       </div>
     </div>`;
   }).join('');
-  const activeCount = reminders.filter(r => r.enabled !== false && !reminderExpired(r)).length;
-  return `<h1>🔔 Przypomnienia</h1><div class="sub">Ustaw co i o której mam Ci przypomnieć</div>
+  const activeCount = reminders.filter(r => r.enabled !== false).length;
+  const dateControls = `<div class="datebar">
+      <button class="ic" data-act="dayShift" data-n="-1" aria-label="poprzedni dzień">‹</button>
+      <div style="text-align:center">
+        <div class="dname">${DNI_LONG[dow(selectedDate)]}</div>
+        <div class="mut">${fmtDate(selectedDate)}${isToday ? ' · dziś' : ''}</div>
+        ${isToday ? '' : '<button class="link" data-act="dayToday">↩ wróć do dziś</button>'}
+      </div>
+      <button class="ic" data-act="dayShift" data-n="1" aria-label="następny dzień">›</button>
+    </div>`;
+  return `<h1>🔔 Przypomnienia</h1><div class="sub">Plan przypomnień na wybrany dzień</div>
+    ${dateControls}
     <div class="card push-card">
-      <div class="big">Powiadomienia na Androidzie</div>
+      <div class="big">Powiadomienia na telefonie i komputerze</div>
       <div class="hint">${pushMessage}</div>
-      ${android ? `<div class="row keep" style="flex-wrap:wrap;gap:8px;margin-top:10px">
-        <button class="pri" data-act="pushEnable" ${canEnable ? '' : 'disabled'}>${registered ? 'Odśwież konfigurację' : 'Włącz powiadomienia'}</button>
-        ${registered ? '<button class="danger" data-act="pushDisable">Wyłącz na tym Androidzie</button>' : ''}
-      </div>` : ''}
-      <div class="hint">Lista przypomnień synchronizuje się z tym samym kontem Firebase co reszta danych. Powiadomienia są przypisane do urządzenia.</div>
+      <div class="row keep" style="flex-wrap:wrap;gap:8px;margin-top:10px">
+        <button class="pri" data-act="pushEnable" ${canEnable ? '' : 'disabled'}>${registered ? 'Odśwież konfigurację' : 'Włącz na tym urządzeniu'}</button>
+        ${registered ? '<button class="danger" data-act="pushDisable">Wyłącz na tym urządzeniu</button>' : ''}
+      </div>
+      <div class="hint">Włącz powiadomienia osobno na telefonie i komputerze, używając zgodnej przeglądarki i tego samego konta Life OS. Zgoda jest zapamiętywana dla każdej przeglądarki.</div>
     </div>
-    <div class="sec"><h2>Moje przypomnienia</h2><small>${activeCount} aktywne</small></div>
+    <div class="sec"><h2>Na wybrany dzień</h2><small>${activeCount} aktywne · ${allReminders.length}/${MAX_SAVED_REMINDERS} zapisanych</small></div>
     <div class="card">
-      ${rows || '<div class="hint">Nie ma jeszcze przypomnień. Dodaj pierwsze poniżej.</div>'}
+      ${rows || `<div class="hint">Brak przypomnień na ${esc(fmtDate(selectedDate))}.</div>`}
       <button class="pri full" data-act="reminderNew" style="margin-top:12px">＋ Dodaj przypomnienie</button>
     </div>
-    <div class="hint">Możesz ustawić przypomnienie jednorazowe, codzienne albo na wybrane dni tygodnia.</div>`;
+    <div class="hint">Lista pokazuje tylko przypomnienia przypadające na wybrany dzień. Jednorazowe wpisy usuwają się automatycznie po terminie (z 5-minutowym marginesem na dostarczenie); limit 50 dotyczy wszystkich zapisanych przypomnień, także wstrzymanych.</div>`;
 }
 function openExtra(s) {
   openSheet(`<h2>Blok jednorazowy</h2><div class="hint">${fmtDate(s)} · tylko ten dzień</div>
@@ -2598,7 +2641,7 @@ function mealCard(s, id, label, drink) {
     <div class="row keep" style="justify-content:space-between;align-items:baseline;gap:8px">${head}</div>
     ${bar}
     ${items.map(it => `<div class="item">
-        <div class="grow"><div><b>${esc(it.name)}</b> <span class="mut">${it.vol ? it.vol + ' ml' : it.g + ' g'}</span>${it.src === '?' ? ' <span class="bad">brak w bazie</span>' : it.src === 'ai' ? ' <span class="mut">· AI</span>' : ''}</div>
+        <div class="grow"><div><b>${esc(it.name)}</b> <span class="mut">${it.vol ? it.vol + ' ml' : it.g + ' g'}</span>${it.src === '?' ? ' <span class="bad">brak w bazie</span>' : it.src === 'ai' ? ' <span class="mut">· AI</span>' : it.src === 'web' ? ' <span class="mut">· Open Food Facts</span>' : ''}</div>
         <div class="mut">${r0(it.kcal)} kcal · B ${r1(it.p)} · W ${r1(it.c)} · T ${r1(it.f)}</div></div>
         <button class="x" data-act="mealDel" data-s="${s}" data-m="${id}" data-id="${it.id}" aria-label="usuń">✕</button></div>`).join('')
       || `<div class="hint">${drink ? 'Nic jeszcze. Wpisz poniżej, co wypiłeś.' : 'Nic jeszcze. Wpisz poniżej, co zjadłeś.'}</div>`}
@@ -3020,6 +3063,23 @@ function syncDecision(remoteTs, meta, hasRemote) {
 }
 let pushTimer = null;
 function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(pushNow, 700); }
+async function syncReminderSchedule(uid) {
+  const fb = window.FB;
+  if (!fb || !fb.pushConfigured || typeof fb.syncPushSchedule !== 'function' || !uid) return true;
+  const reminders = Array.isArray(data.reminders) ? data.reminders : [];
+  const signature = JSON.stringify(reminders);
+  const meta = syncMeta();
+  if (!meta.pushScheduleDirty && meta.pushScheduleUid === uid && meta.pushScheduleSignature === signature) return true;
+  try {
+    await fb.syncPushSchedule(reminders);
+    setMeta({ pushScheduleUid: uid, pushScheduleSignature: signature, pushScheduleDirty: false });
+    return true;
+  } catch (error) {
+    setMeta({ pushScheduleDirty: true });
+    console.warn('Nie udało się zsynchronizować harmonogramu przypomnień z Cloudflare.', error && (error.message || error));
+    return false;
+  }
+}
 // Wysyłka: jeden dokument users/{uid}/app/data. Zmiany offline zostają oznaczone (dirty) i wyślą się po powrocie sieci.
 async function pushNow() {
   const fb = window.FB;
@@ -3033,6 +3093,7 @@ async function pushNow() {
   const ts = Date.now(), snapLocal = syncMeta().localTs || 0;
   try {
     await fb.setDoc(fb.doc(fb.db, 'users', u.uid, 'app', 'data'), { json, updatedAt: ts });
+    await syncReminderSchedule(u.uid);
     await shareWrite(json, ts);
     const now = syncMeta();
     if ((now.localTs || 0) === snapLocal) {
@@ -3066,7 +3127,9 @@ function applyRemote(remote) {
   localStorage.setItem(KEY, JSON.stringify(data));
   const needsSchemaPush = oldKoszSchema < KOSZ_SCHEMA_VERSION && !data.koszMigrationPending;
   const needsDataPush = needsSchemaPush || oldFoodsVersion < FOOD_SCHEMA_VERSION;
-  setMeta({ dirty: needsDataPush, syncedTs: remote.updatedAt || 0, uid: window.FB.auth.currentUser.uid, localTs: Date.now() });
+  const currentUid = window.FB.auth.currentUser.uid;
+  setMeta({ dirty: needsDataPush, syncedTs: remote.updatedAt || 0, uid: currentUid, localTs: Date.now() });
+  syncReminderSchedule(currentUid);
   syncSet(needsDataPush ? 'pending' : 'synced');
   render();
   if (needsDataPush) schedulePush();
@@ -3088,6 +3151,7 @@ async function pullNow(u) {
     if (act === 'pull') return applyRemote(remote);
     setMeta({ uid: u.uid, syncedTs: meta.syncedTs || 0, dirty: !!meta.dirty });
     if (act === 'push') return pushNow();
+    await syncReminderSchedule(u.uid);
     syncSet('synced');
   } catch (e) {
     syncSet(navigator.onLine ? 'error' : 'offline', e.code || e.message);
@@ -3096,10 +3160,14 @@ async function pullNow(u) {
 function syncInit() {
   if (!window.FB) { syncSet(window.FB_ERROR ? 'nofb' : 'local'); return; }
   window.FB.onUser(u => {
+    const registeredPushUid = localStorage.getItem('lifeos.pushUid');
+    if (registeredPushUid && (!u || registeredPushUid !== u.uid) && window.FB.disablePush) {
+      window.FB.disablePush().catch(error => console.warn('Nie udało się odłączyć subskrypcji push od poprzedniego konta.', error));
+    }
     if (u) { shareLoad(u.uid); bkCloudRefresh(true); pullNow(u); }
     else { shareS = { on: false, key: null }; bkCloud = []; syncSet('local'); render(); }
   });
-  window.addEventListener('online', () => { if (syncMeta().dirty && window.FB && window.FB.auth.currentUser) pushNow(); });
+  window.addEventListener('online', () => { if ((syncMeta().dirty || syncMeta().pushScheduleDirty) && window.FB && window.FB.auth.currentUser) pushNow(); });
   window.addEventListener('offline', () => syncSet('offline'));
 }
 async function syncAuth(mode) {
@@ -3306,6 +3374,421 @@ function screenUstaw() {
   </div>`;
 }
 
+const AI_WORKER_URL = 'https://lifeos-assistant.olekkoz6.workers.dev';
+const AI_USAGE_KEY = 'lifeos.ai.usage.v1';
+const AI_MODEL_KEY = 'lifeos.ai.model.v1';
+const AI_FREE_DAILY_NEURONS = 10_000;
+const AI_TYPICAL_QUESTION_NEURONS = { economy: 35, strong: 130 };
+const AI_MEAL_LABELS = { sniadanie: 'Śniadanie', drugie_sniadanie: 'Drugie śniadanie', obiad: 'Obiad', podwieczorek: 'Podwieczorek', przekaska: 'Przekąska', kolacja: 'Kolacja', przed_treningiem: 'Przed treningiem', trening: 'Po treningu', przekaska_wieczorna: 'Przekąska wieczorna', plyny: 'Płyny' };
+let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '' };
+
+function aiUsageToday() {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const saved = JSON.parse(localStorage.getItem(AI_USAGE_KEY) || 'null');
+    if (saved && saved.date === today && Number.isFinite(saved.neurons)) return { date: today, neurons: Math.max(0, Math.round(saved.neurons)) };
+  } catch (e) { /* uszkodzony licznik — zaczynamy lokalny szacunek od zera */ }
+  return { date: today, neurons: 0 };
+}
+function aiRecordUsage(usage) {
+  const current = aiUsageToday();
+  const add = Math.max(0, Math.round(Number(usage && usage.estimatedNeurons) || 0));
+  const next = { date: current.date, neurons: current.neurons + add };
+  localStorage.setItem(AI_USAGE_KEY, JSON.stringify(next));
+  return next;
+}
+function aiSnippet(value, max = 240) { return String(value ?? '').slice(0, max); }
+function aiCleanReply(value) {
+  const incomplete = 'Odpowiedź AI była niekompletna. Spróbuj wysłać wiadomość ponownie.';
+  const text = String(value ?? '').trim();
+  if (!text) return 'Nie dostałem odpowiedzi tekstowej.';
+  const source = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const looksLikeJson = source.startsWith('{') || source.startsWith('[') ||
+    (source.includes('{') && /"(?:reply|actions)"\s*:/.test(source));
+  if (!looksLikeJson) return text;
+  try {
+    const parsed = JSON.parse(source);
+    if (parsed && !Array.isArray(parsed)) {
+      if (typeof parsed.reply === 'string' && parsed.reply.trim()) return parsed.reply.trim();
+      if (typeof parsed.response === 'string' && parsed.response.trim()) return parsed.response.trim();
+    }
+  } catch (e) { /* tolerate a truncated reply string below, but never show the JSON envelope */ }
+  const match = source.match(/"reply"\s*:\s*"((?:\\.|[^"\\])*)/);
+  if (match) {
+    try {
+      const recovered = JSON.parse(`"${match[1]}"`).trim();
+      if (recovered) return recovered;
+    } catch (e) { /* malformed escape sequence; use the safe fallback */ }
+  }
+  return incomplete;
+}
+function aiContext() {
+  const date = state.date || todayISO(), d = day(date), ev = d.ev || {};
+  return {
+    selectedDate: date,
+    timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Warsaw'; } catch (e) { return 'Europe/Warsaw'; } })(),
+    goals: (d.goals || []).slice(0, 12).map(goal => ({ text: aiSnippet(goal.t, 120), done: !!goal.done })),
+    minimum: minFor(date).slice(0, 12).map(item => ({ label: aiSnippet(item.label, 100), done: !!(d.min && d.min[item.id]) })),
+    habits: (data.routine || []).slice(0, 12).map(habit => ({ label: aiSnippet(habit.name, 100), done: !!(d.routine && d.routine[habit.id]) })),
+    workouts: (data.sessions || []).filter(session => session && session.date === date).slice(0, 4).map(session => ({ name: aiSnippet(session.tpl, 100), duration: Number.isFinite(session.duration) ? session.duration : null, exercises: (Array.isArray(session.entries) ? session.entries : []).slice(0, 6).map(entry => aiSnippet(entry && entry.name, 80)) })),
+    basketballTraining: (data.trainingJournal || []).filter(entry => entry && entry.date === date).slice(0, 4).map(entry => ({ title: aiSnippet(entry.title, 100), note: aiSnippet(entry.note, 180) })),
+    blocks: blocksFor(date).slice(0, 18).map(block => ({ name: aiSnippet(block.name, 100), from: aiSnippet(block.from, 5), to: aiSnippet(block.to, 5), done: !!block.done })),
+    evening: { rating: ev.dayRating ?? null, note: aiSnippet(ev.dayNote, 400), minimumDone: ev.ok ?? null, basketball: aiSnippet(ev.kosz, 300), business: aiSnippet(ev.biznes, 300), timeLost: aiSnippet(ev.czas, 200) },
+    reminders: (data.reminders || []).slice(0, 15).map(reminder => ({ title: aiSnippet(reminder.title, 100), time: aiSnippet(reminder.time, 5), repeat: aiSnippet(reminder.repeat, 12), date: aiSnippet(reminder.date, 10), enabled: reminder.enabled !== false }))
+  };
+  while (JSON.stringify(context).length > 11_500) {
+    const firstNonempty = [context.reminders, context.basketballTraining, context.workouts, context.blocks, context.goals, context.habits, context.minimum].find(list => list.length);
+    if (firstNonempty) firstNonempty.pop();
+    else if (context.evening.note) context.evening.note = context.evening.note.slice(0, Math.floor(context.evening.note.length / 2));
+    else break;
+  }
+  return context;
+}
+function aiValidDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+function aiValidTime(value) { return typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value); }
+function aiMealPortionIsClear(text) {
+  const part = parsePart(text), food = findFood(part.name);
+  const hasKnownPiece = !!(food && Number.isFinite(food.piece) && food.piece > 0);
+  if (!part.unit) return hasKnownPiece || (part.qty != null && part.qty > 12);
+  if (/^(?:g|gr|gram|gramów|ml|kg|l|dl)$/.test(part.unit)) return true;
+  return hasKnownPiece;
+}
+function aiNormalizeAction(action) {
+  if (!action || typeof action !== 'object' || typeof action.type !== 'string') return null;
+  if (action.type === 'add_goal' && aiValidDate(action.date) && typeof action.text === 'string' && action.text.trim() && action.text.length <= 240) return action;
+  if (action.type === 'add_meal' && aiValidDate(action.date) && Object.prototype.hasOwnProperty.call(AI_MEAL_LABELS, action.mealId) && Array.isArray(action.items) && action.items.length > 0 && action.items.length <= 12 &&
+      action.items.every(item => typeof item === 'string' && item.trim() && item.length <= 180 && !item.includes(String.fromCharCode(10)) && !item.includes(String.fromCharCode(13)) && aiMealPortionIsClear(item))) return action;
+  if (action.type === 'add_block' && aiValidDate(action.date) && typeof action.name === 'string' && action.name.trim() && action.name.length <= 120 &&
+      (!action.from || aiValidTime(action.from)) && (!action.to || aiValidTime(action.to))) return action;
+  if (action.type === 'add_reminder' && typeof action.title === 'string' && action.title.trim() && action.title.length <= 120 && aiValidTime(action.time) &&
+      (action.body === undefined || (typeof action.body === 'string' && action.body.length <= 500)) &&
+      ['once', 'daily', 'weekly'].includes(action.repeat) && (action.repeat !== 'once' || aiValidDate(action.date)) &&
+      (action.repeat !== 'weekly' || (Array.isArray(action.days) && action.days.length > 0 && action.days.length <= 7 && new Set(action.days).size === action.days.length && action.days.every(dayNo => Number.isInteger(dayNo) && dayNo >= 0 && dayNo <= 6)))) return action;
+  if (action.type === 'set_day_review' && aiValidDate(action.date) && Number.isInteger(action.rating) && action.rating >= 1 && action.rating <= 10 &&
+      (action.dayNote === undefined || (typeof action.dayNote === 'string' && action.dayNote.length <= 1000)) &&
+      (action.ok === undefined || action.ok === 0 || action.ok === 1)) return action;
+  if (action.type === 'mark_block_done' && aiValidDate(action.date) && typeof action.blockName === 'string' && action.blockName.trim() && action.blockName.length <= 120 && typeof action.done === 'boolean') return action;
+  if (action.type === 'mark_minimum' && aiValidDate(action.date) && typeof action.label === 'string' && action.label.trim() && action.label.length <= 120 && typeof action.done === 'boolean') return action;
+  return null;
+}
+function aiActionDescription(action) {
+  if (action.type === 'add_goal') return `Cel na ${action.date}: ${action.text}`;
+  if (action.type === 'add_meal') {
+    const items = (action.preparedItems || []).map(entry => {
+      const item = entry.item || {};
+      const amount = item.vol != null ? `${item.vol} ml` : `${item.g || 0} g`;
+      const source = entry.source === 'web' ? ' · Open Food Facts' : entry.source === 'missing' ? ' · bez dopasowania online' : ' · baza Life OS';
+      return `${item.name || entry.raw} ${amount}${source}`;
+    });
+    return `Posiłek ${action.date} · ${AI_MEAL_LABELS[action.mealId]}: ${items.length ? items.join('; ') : action.items.join('; ')}`;
+  }
+  if (action.type === 'add_block') return `Blok ${action.date}${action.from || action.to ? `, ${action.from || '??:??'}–${action.to || '??:??'}` : ''}: ${action.name}`;
+  if (action.type === 'add_reminder') {
+    const when = action.repeat === 'once' ? action.date : (action.repeat === 'daily' ? 'codziennie' : `co tydzień (${action.days.map(dayNo => DNI[dayNo]).join(', ')})`);
+    return `Przypomnienie ${when}, ${action.time}: ${action.title}${action.body ? ` — ${action.body}` : ''}`;
+  }
+  if (action.type === 'set_day_review') return `Ocena dnia ${action.date}: ${action.rating}/10${action.dayNote ? ` · ${action.dayNote}` : ''}`;
+  if (action.type === 'mark_block_done') return `${action.done ? 'Zaznacz jako zrobione' : 'Cofnij wykonanie'}: ${action.blockName} (${action.date})`;
+  if (action.type === 'mark_minimum') return `${action.done ? 'Zaznacz' : 'Odznacz'} minimum „${action.label}” (${action.date})`;
+  return 'Nieznana propozycja';
+}
+function screenAsystent() {
+  const usage = aiUsageToday(), remaining = Math.max(0, AI_FREE_DAILY_NEURONS - usage.neurons);
+  const typicalQuestion = AI_TYPICAL_QUESTION_NEURONS[aiChat.model];
+  const remainingQuestions = Math.floor(remaining / typicalQuestion);
+  const questionCountText = remainingQuestions > 0 ? `~${remainingQuestions.toLocaleString('pl-PL')}` : '<1';
+  const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
+  const messages = aiChat.messages.map(message => `<div class="ai-message ${message.role === 'user' ? 'from-user' : 'from-ai'}"><b>${message.role === 'user' ? 'Ty' : 'Asystent'}</b><div>${esc(message.content)}</div></div>`).join('');
+  const pending = aiChat.pendingActions.length ? `<div class="card ai-pending"><div class="sec" style="margin-top:0"><h2>Propozycje do zatwierdzenia</h2><small>${aiChat.pendingActions.length}</small></div>
+    <ul>${aiChat.pendingActions.map(action => `<li>${esc(aiActionDescription(action))}</li>`).join('')}</ul>
+    ${aiChat.pendingActions.some(action => action.type === 'add_meal') ? '<div class="hint">Najpierw sprawdzam bazę Life OS, a przy braku dopasowania Open Food Facts. Dopasowania internetowe są oznaczone — sprawdź nazwę i wartości przed zapisem. Jeśli nie ma pewnego wyniku, pozycja zostanie oznaczona „brak w bazie”.</div>' : ''}
+    <div class="row ai-actions"><button type="button" class="pri" data-act="aiApply">Zastosuj propozycje</button><button type="button" data-act="aiDiscard">Odrzuć</button></div>
+    <div class="hint">Zmiany zapiszą się w Life OS dopiero po kliknięciu „Zastosuj”.</div></div>` : '';
+  return `
+  <h1 style="margin:6px 0 4px">🤖 Asystent Life OS</h1>
+  <p class="sub">Porozmawiaj o dniu, treningu, posiłkach albo przypomnieniach. Asystent najpierw pokaże propozycje — nic nie zmieni bez Twojego zatwierdzenia.</p>
+  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Po wysłaniu wiadomości do Cloudflare AI trafią treść rozmowy oraz kontekst wybranego dnia: cele, minimum, nawyki, krótkie podsumowania zapisanych treningów, plan, wieczorne podsumowanie i tytuły przypomnień. Nie wysyłamy całej bazy diety ani zdrowia. Przy brakującym produkcie do Open Food Facts trafia tylko jego nazwa. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
+  <div class="card ai-controls">
+    <div><label for="aiModel" style="margin-top:0">Model</label><select id="aiModel" data-chg="aiModel"><option value="economy" ${aiChat.model === 'economy' ? 'selected' : ''}>Oszczędny · GLM-4.7 Flash</option><option value="strong" ${aiChat.model === 'strong' ? 'selected' : ''}>Mocniejszy · GPT-OSS-120B</option></select></div>
+    <div class="ai-usage"><div><b>Szacunkowe użycie dziś</b><span>${usage.neurons.toLocaleString('pl-PL')} / ${AI_FREE_DAILY_NEURONS.toLocaleString('pl-PL')} neuronów</span></div><div class="ai-usage-track"><i style="width:${Math.min(100, usage.neurons / AI_FREE_DAILY_NEURONS * 100)}%"></i></div><small>To tylko lokalny szacunek tej przeglądarki, nie dokładny licznik ani licznik całego konta Cloudflare. Pozostało tu ok. ${remaining.toLocaleString('pl-PL')} neuronów; rozbudowane pytania: ${questionCountText} w wybranym modelu (przy ok. ${typicalQuestion} neuronach na odpowiedź). Rzeczywisty koszt zależy od długości rozmowy i odpowiedzi. Limit odnawia się o północy UTC.</small></div>
+  </div>
+  ${usage.neurons >= 8000 ? '<div class="warn">Zbliżasz się do szacowanego dziennego limitu. Sprawdź dokładne zużycie w Cloudflare przed kolejnym zapytaniem.</div>' : ''}
+  ${!user ? '<div class="warn">Asystent wymaga zalogowania do Life OS. Otwórz Ustawienia i zaloguj się do synchronizacji Firebase, a potem wróć tutaj.</div>' : ''}
+  ${!aiChat.messages.length ? `<div class="card ai-welcome"><div class="motivation-play" aria-hidden="true">✦</div><h2>Zróbmy krótkie podsumowanie dnia</h2><p>Zapytam o plan, wykonane rzeczy i ocenę dnia. Możesz też opisać posiłek, a przygotuję wpis do zatwierdzenia.</p><button type="button" class="pri" data-act="aiStartReview" ${!user || aiChat.busy ? 'disabled' : ''}>Rozpocznij wywiad dnia</button></div>` : ''}
+  <div class="ai-chat" aria-live="polite">${messages}${aiChat.busy ? '<div class="ai-message from-ai"><b>Asystent</b><div>Myślę…</div></div>' : ''}</div>
+  ${pending}
+  ${aiChat.error ? `<div class="warn" role="alert">${esc(aiChat.error)}</div>` : ''}
+  <div class="card ai-composer"><label for="aiUserMessage">Twoja wiadomość</label><textarea id="aiUserMessage" placeholder="Opisz, co zjadłeś (i ile), albo napisz, co dodać…" ${!user || aiChat.busy ? 'disabled' : ''}></textarea>
+    <div class="row ai-actions"><button type="button" class="pri" data-act="aiSend" ${!user || aiChat.busy ? 'disabled' : ''}>${aiChat.busy ? 'Czekaj…' : 'Wyślij do asystenta'}</button><button type="button" data-act="aiClear" ${aiChat.busy || !aiChat.messages.length ? 'disabled' : ''}>Wyczyść rozmowę</button></div></div>
+  <button type="button" class="link ai-back" data-act="go" data-to="dzis">← Wróć do Dziś</button>`;
+}
+
+function screenMotywacja() {
+  return `
+  <h1 style="margin:6px 0 4px">🎬 Strefa motywacji</h1>
+  <p class="sub">Twoje miejsce na materiały, do których możesz wracać po dodatkową motywację.</p>
+  <div class="card motivation-hero" role="group" aria-label="Przypomnienie motywacyjne">
+    <div class="motivation-hero-icon" aria-hidden="true">🏀</div>
+    <div><div class="motivation-kicker">ZAUFAJ PROCESOWI</div><div class="motivation-quote">“One missed shot isn’t the end of the world.”</div></div>
+  </div>
+  <div class="sec"><h2>Twoje filmiki</h2><small>materiały motywacyjne</small></div>
+  <section class="card motivation-empty" aria-label="Miejsce na filmiki motywacyjne">
+    <div class="motivation-play" aria-hidden="true">▶</div>
+    <h2>Twoje filmiki pojawią się tutaj</h2>
+    <p>Wyślij mi je w tej rozmowie, a dodam je na tę stronę.</p>
+  </section>
+  <button type="button" class="full pri motivation-back" data-act="motivationBack">← Wróć do aplikacji</button>`;
+}
+
+async function aiSendMessage(text) {
+  if (aiChat.busy) return;
+  const message = String(text || '').trim();
+  if (!message) return;
+  const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
+  if (!user || typeof user.getIdToken !== 'function') {
+    aiChat.error = 'Zaloguj się do synchronizacji Firebase w Ustawieniach, aby użyć asystenta.';
+    render();
+    return;
+  }
+  aiChat.messages.push({ role: 'user', content: message.slice(0, 4000) });
+  aiChat.error = '';
+  aiChat.busy = true;
+  render();
+  try {
+    const token = await user.getIdToken();
+    const payload = { model: aiChat.model, messages: aiRequestMessages(), context: aiContext() };
+    const encoder = new TextEncoder();
+    let requestBody = JSON.stringify(payload);
+    while (encoder.encode(requestBody).byteLength > 36_000 && payload.messages.length > 1) {
+      payload.messages.shift();
+      requestBody = JSON.stringify(payload);
+    }
+    if (encoder.encode(requestBody).byteLength > 36_000) {
+      payload.context = { selectedDate: payload.context.selectedDate, timezone: payload.context.timezone, evening: { rating: payload.context.evening.rating, minimumDone: payload.context.evening.minimumDone } };
+      requestBody = JSON.stringify(payload);
+    }
+    if (encoder.encode(requestBody).byteLength > 36_000) throw new Error('Wiadomość jest za duża dla usługi AI. Skróć ją i spróbuj ponownie.');
+    const response = await fetch(`${AI_WORKER_URL}/v1/chat`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: requestBody
+    });
+    let result;
+    try { result = await response.json(); } catch (e) { result = {}; }
+    if (!response.ok) throw new Error(result.error || `Błąd połączenia z AI (${response.status}).`);
+    aiChat.messages.push({ role: 'assistant', content: aiCleanReply(result.reply) });
+    const rawProposed = (Array.isArray(result.actions) ? result.actions : []).map(aiNormalizeAction).filter(Boolean);
+    const proposed = await Promise.all(rawProposed.map(aiPrepareAction));
+    const known = new Set(aiChat.pendingActions.map(aiActionKey));
+    for (const action of proposed) {
+      const key = aiActionKey(action);
+      if (!known.has(key) && aiChat.pendingActions.length < 8) { aiChat.pendingActions.push(action); known.add(key); }
+    }
+    aiRecordUsage(result.usage);
+  } catch (error) {
+    aiChat.error = error && error.message ? error.message : 'Nie udało się połączyć z asystentem.';
+  } finally {
+    aiChat.busy = false;
+    render();
+  }
+}
+function aiStartReview() {
+  aiChat.messages = [];
+  aiChat.pendingActions = [];
+  aiChat.error = '';
+  aiSendMessage('Przeprowadź mnie przez krótkie podsumowanie wybranego dnia. Zadawaj po jednym krótkim pytaniu. Omów plan, cele i minimum, moje nawyki/rutynę, trening lub koszykówkę, istniejące pola wieczorne (ocena, opis, biznes, co ukradło czas) oraz zapytaj o brakujące ważne rzeczy. Jeśli wspomnę, co jadłem, pomóż mi przygotować wpis posiłku; nie dopytuj o dietę, jeśli jej nie poruszam. Uwzględnij już zapisane odpowiedzi i nie pytaj o nie ponownie. Jeśli chcę coś uzupełnić w Life OS, dopytaj o brakujące szczegóły i pokaż propozycje dopiero po moim potwierdzeniu.');
+}
+function aiSendFromComposer() {
+  const input = document.getElementById('aiUserMessage');
+  if (!input) return;
+  const value = input.value;
+  input.value = '';
+  aiSendMessage(value);
+}
+function aiRequestMessages() {
+  let remaining = 18_000;
+  const selected = [];
+  for (const message of aiChat.messages.slice(-14).reverse()) {
+    if (!message || !['user', 'assistant'].includes(message.role) || remaining <= 0) continue;
+    const content = String(message.content || '').slice(0, Math.min(4_000, remaining));
+    if (!content) continue;
+    selected.unshift({ role: message.role, content });
+    remaining -= content.length;
+  }
+  return selected;
+}
+function aiActionKey(action) {
+  return JSON.stringify(action.type === 'add_meal' ? { type: action.type, date: action.date, mealId: action.mealId, items: action.items } : action);
+}
+function aiParseSingleMealItem(text) {
+  const raw = String(text || '').trim(), part = parsePart(raw), food = findFood(part.name);
+  const vol = VOL_RE.test(lc(part.unit));
+  if (!food) {
+    const g = Math.round(gramsFor({ piece: 100 }, part.qty, part.unit));
+    return { id: uid(), name: part.name || raw, raw, g, vol: vol ? g : null, kcal: 0, p: 0, c: 0, f: 0, src: '?', sugg: suggestFoods(part.name) };
+  }
+  const g = Math.round(gramsFor(food, part.qty, part.unit)), factor = g / 100;
+  return { id: uid(), name: food.name, raw, g, vol: vol ? g : null, kcal: food.kcal * factor, p: food.p * factor, c: food.c * factor, f: food.f * factor, ...extrasOf(food, factor), src: 'baza' };
+}
+function aiFoodKey(value) { return normalizeCategoryName(value).replace(/[^a-z0-9%]+/g, ' ').trim(); }
+function aiFoodNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+function aiOnlineFoodScore(query, productName) {
+  const queryKey = aiFoodKey(query), productKey = aiFoodKey(productName);
+  const queryTokens = queryKey.split(/\s+/).filter(Boolean), productTokens = productKey.split(/\s+/).filter(Boolean);
+  if (!queryKey || !productKey || !queryTokens.length) return 0;
+  if (queryTokens.length === 1) return productKey === queryKey ? 1 : 0;
+  const matched = queryTokens.filter(token => productTokens.some(candidate => candidate === token ||
+    (Math.min(token.length, candidate.length) >= 5 && token.slice(0, 5) === candidate.slice(0, 5)))).length;
+  return matched / queryTokens.length;
+}
+const aiFoodSearchCache = new Map();
+async function aiFindOnlineFood(query) {
+  const search = String(query || '').trim(), cacheKey = aiFoodKey(search);
+  if (!cacheKey) return null;
+  if (aiFoodSearchCache.has(cacheKey)) return aiFoodSearchCache.get(cacheKey);
+  const url = 'https://world.openfoodfacts.org/cgi/search.pl?search_simple=1&action=process&json=1&page_size=10&fields=product_name,brands,nutriments&search_terms=' + encodeURIComponent(search);
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 7_000) : null;
+  try {
+    const response = await fetch(url, controller ? { signal: controller.signal } : {});
+    if (!response.ok) throw new Error('Open Food Facts search failed');
+    const result = await response.json(), products = Array.isArray(result.products) ? result.products : [];
+    const matches = products.map(product => {
+      const nutrients = product && product.nutriments || {};
+      const values = ['energy-kcal_100g', 'proteins_100g', 'carbohydrates_100g', 'fat_100g'].map(key => aiFoodNumber(nutrients[key]));
+      return { product, nutrients, values, score: aiOnlineFoodScore(search, product && product.product_name) };
+    }).filter(match => match.product && typeof match.product.product_name === 'string' && match.score === 1 && match.values.every(value => value !== null));
+    matches.sort((a, b) => {
+      const exactA = aiFoodKey(a.product.product_name) === cacheKey ? 1 : 0;
+      const exactB = aiFoodKey(b.product.product_name) === cacheKey ? 1 : 0;
+      return exactB - exactA || b.score - a.score;
+    });
+    const found = matches[0] || null;
+    aiFoodSearchCache.set(cacheKey, found);
+    return found;
+  } catch (error) {
+    aiFoodSearchCache.set(cacheKey, null);
+    return null;
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+function aiMakeOnlineMealItem(raw, found) {
+  const base = aiParseSingleMealItem(raw), n = found.nutrients, factor = base.g / 100;
+  const [kcal, protein, carbs, fat] = found.values;
+  const brand = String(found.product.brands || '').split(',')[0].trim();
+  const name = `${found.product.product_name}${brand && !found.product.product_name.toLowerCase().includes(brand.toLowerCase()) ? ` (${brand})` : ''}`.slice(0, 180);
+  const item = { id: uid(), name, raw, g: base.g, vol: base.vol, kcal: kcal * factor, p: protein * factor, c: carbs * factor, f: fat * factor, src: 'web' };
+  for (const [field, key] of [['fib', 'fiber_100g'], ['sug', 'sugars_100g'], ['sat', 'saturated-fat_100g'], ['salt', 'salt_100g']]) {
+    const value = aiFoodNumber(n[key]);
+    if (value !== null) item[field] = value * factor;
+  }
+  return item;
+}
+async function aiPrepareAction(action) {
+  if (action.type !== 'add_meal') return action;
+  const preparedItems = await Promise.all(action.items.map(async raw => {
+    const local = aiParseSingleMealItem(raw);
+    if (local.src !== '?') return { raw, item: local, source: 'local' };
+    const part = parsePart(raw), found = await aiFindOnlineFood(part.name);
+    return found ? { raw, item: aiMakeOnlineMealItem(raw, found), source: 'web' } : { raw, item: local, source: 'missing' };
+  }));
+  return { ...action, preparedItems };
+}
+function aiApprovedMealItem(raw, prepared) {
+  if (!prepared || prepared.raw !== raw || prepared.source !== 'web' || !prepared.item) return aiParseSingleMealItem(raw);
+  const item = prepared.item, grams = aiFoodNumber(item.g), kcal = aiFoodNumber(item.kcal), protein = aiFoodNumber(item.p), carbs = aiFoodNumber(item.c), fat = aiFoodNumber(item.f);
+  if (typeof item.name !== 'string' || !item.name.trim() || grams === null || grams <= 0 || grams > 20_000 ||
+      [kcal, protein, carbs, fat].some(value => value === null || value > 100_000)) return aiParseSingleMealItem(raw);
+  const safe = { id: uid(), name: aiSnippet(item.name, 180), raw, g: Math.round(grams), vol: aiFoodNumber(item.vol), kcal, p: protein, c: carbs, f: fat, src: 'web' };
+  for (const key of EXTRA_KEYS) {
+    const value = aiFoodNumber(item[key]);
+    if (value !== null && value <= 100_000) safe[key] = value;
+  }
+  return safe;
+}
+function aiApplyAction(action) {
+  const safe = aiNormalizeAction(action);
+  if (!safe) return false;
+  if (safe.type === 'add_goal') {
+    const d = day(safe.date);
+    if (d.goals.some(goal => String(goal.t || '').trim().toLowerCase() === safe.text.trim().toLowerCase())) return false;
+    d.goals.push({ id: uid(), t: safe.text.trim(), done: false });
+    return true;
+  }
+  if (safe.type === 'add_meal') {
+    const d = day(safe.date), diet = d.diet || (d.diet = {});
+    const items = safe.items.map((raw, index) => aiApprovedMealItem(raw, Array.isArray(safe.preparedItems) ? safe.preparedItems[index] : null));
+    diet.meals = diet.meals || {};
+    diet.meals[safe.mealId] = (diet.meals[safe.mealId] || []).concat(items);
+    if (safe.mealId !== 'plyny') {
+      const categories = dayMeals(safe.date).map(item => ({ ...item }));
+      if (!categories.some(item => item.id === safe.mealId)) categories.push({ id: safe.mealId, name: AI_MEAL_LABELS[safe.mealId] });
+      diet.mealList = categories;
+    }
+    return true;
+  }
+  if (safe.type === 'add_block') {
+    const training = (data.categories || []).find(category => normalizeCategoryName(category.label) === 'trening');
+    day(safe.date).extra.push({ id: uid(), name: safe.name.trim(), from: safe.from || '', to: safe.to || '', area: training ? training.id : TEMP_AREA_PREFIX + 'Trening', done: false, note: '' });
+    return true;
+  }
+  if (safe.type === 'add_reminder') {
+    let timeZone = 'Europe/Warsaw';
+    try { timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || timeZone; } catch (e) { /* zachowaj domyślną strefę */ }
+    data.reminders = Array.isArray(data.reminders) ? data.reminders : [];
+    data.reminders.push({
+      id: uid(), title: safe.title.trim(), body: String(safe.body || '').trim().slice(0, 500), time: safe.time,
+      repeat: safe.repeat, date: safe.repeat === 'once' ? safe.date : '', days: safe.repeat === 'weekly' ? [...new Set(safe.days)] : [],
+      timeZone, enabled: true, createdAt: Date.now(), updatedAt: Date.now()
+    });
+    return true;
+  }
+  if (safe.type === 'set_day_review') {
+    const ev = day(safe.date).ev;
+    ev.dayRating = safe.rating;
+    if (safe.dayNote !== undefined) ev.dayNote = safe.dayNote;
+    if (safe.ok !== undefined) ev.ok = safe.ok;
+    return true;
+  }
+  if (safe.type === 'mark_block_done') {
+    const matches = blocksFor(safe.date).filter(block => String(block.name || '').trim().toLowerCase() === safe.blockName.trim().toLowerCase());
+    if (matches.length !== 1) return false;
+    const block = matches[0], d = day(safe.date);
+    if (block.kind === 'x') { const extra = byId(d.extra, block.id); if (!extra) return false; extra.done = safe.done; }
+    else d.done[block.id] = Object.assign(d.done[block.id] || {}, { done: safe.done });
+    return true;
+  }
+  if (safe.type === 'mark_minimum') {
+    const matches = minFor(safe.date).filter(item => String(item.label || '').trim().toLowerCase() === safe.label.trim().toLowerCase());
+    if (matches.length !== 1) return false;
+    day(safe.date).min[matches[0].id] = safe.done;
+    return true;
+  }
+  return false;
+}
+function aiApplyPending() {
+  if (!aiChat.pendingActions.length) return;
+  let applied = 0;
+  for (const action of aiChat.pendingActions) if (aiApplyAction(action)) applied++;
+  const skipped = aiChat.pendingActions.length - applied;
+  aiChat.pendingActions = [];
+  if (applied) {
+    aiChat.messages.push({ role: 'assistant', content: `Zastosowałem ${applied} ${applied === 1 ? 'zatwierdzoną zmianę' : 'zatwierdzone zmiany'} w Life OS.` });
+    save();
+  }
+  aiChat.error = skipped ? `${skipped} propozycji nie zastosowano — nie pasowały już do danych albo były niejednoznaczne.` : '';
+  render();
+}
+
 // === MOTYW (kolory) ===
 // Gotowe motywy: wartości trafiają do zmiennych CSS (--bg, --acc…). Wybór i własne kolory są w USTAWIENIA.
 const THEMES = {
@@ -3391,25 +3874,26 @@ function themeSection() {
 
 // === EKRAN – ROUTING I RENDER ===
 const state = {
-  screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()),
+  screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()), motivationReturnScreen: null,
   chartDrill: null, foodQ: '', foodFilter: 'all', drillBlock: '', drillCategoryId: '', dop: null, wk: null, exName: null, physM: 'vert', month: null,
   activeDrillDetailId: null,
   sub: { kosz: 'drille', cialo: 'trening', dieta: 'dzis', biznes: 'dzis', przeglad: 'tydzien' }
 };
 let data = load();
 let lastRenderedScreen = null;
-const SCREENS = { dzis: screenDzis, tydzien: screenTydzien, przypomnienia: screenPrzypomnienia, kosz: screenKosz, cialo: screenCialo, dieta: screenDieta,
-  biznes: screenBiznes, kompas: screenKompas, przeglad: screenPrzeglad, ustaw: screenUstaw };
-const TITLES = { dzis: 'Dziś', tydzien: 'Tydzień', przypomnienia: 'Przypomnienia', kosz: 'Kosz', cialo: 'Ciało', dieta: 'Dieta / Sen', biznes: 'Biznes',
-  kompas: 'Kompas', przeglad: 'Przegląd', ustaw: 'Ustawienia' };
+const SCREENS = { dzis: screenDzis, tydzien: screenTydzien, przypomnienia: screenPrzypomnienia, asystent: screenAsystent, kosz: screenKosz, cialo: screenCialo, dieta: screenDieta,
+  biznes: screenBiznes, kompas: screenKompas, przeglad: screenPrzeglad, ustaw: screenUstaw, motywacja: screenMotywacja };
+const TITLES = { dzis: 'Dziś', tydzien: 'Tydzień', przypomnienia: 'Przypomnienia', asystent: 'Asystent AI', kosz: 'Kosz', cialo: 'Ciało', dieta: 'Dieta / Sen', biznes: 'Biznes',
+  kompas: 'Kompas', przeglad: 'Przegląd', ustaw: 'Ustawienia', motywacja: 'Strefa motywacji' };
 const DRAWER_GROUPS = [
-  ['Codziennie', ['dzis', 'tydzien', 'przypomnienia']],
+  ['Codziennie', ['dzis', 'tydzien', 'przypomnienia', 'asystent']],
   ['Trening', ['kosz', 'cialo']],
   ['Życie', ['dieta', 'biznes', 'kompas', 'przeglad']],
   ['Reszta', ['ustaw']]
 ];
 
 function render() {
+  pruneExpiredReminders();
   applyTheme();
   const appRoot = document.getElementById('app');
   const screenChanged = lastRenderedScreen !== state.screen;
@@ -3442,6 +3926,7 @@ const ICON = {
   dzis: '<svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9.5V21h14V9.5M9 21v-7h6v7"/></svg>',
   tydzien: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18M8 14h2M14 14h2M8 17h2"/></svg>',
   przypomnienia: '<svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M12 3V1"/></svg>',
+  asystent: '<svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 0-4.7 12.2V19l4.7-2 4.7 2v-3.8A7 7 0 0 0 12 3Z"/><path d="M9 10h.01M15 10h.01M9 13a4 4 0 0 0 6 0M12 1v2M3 12h2M19 12h2"/></svg>',
   kosz: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6a9 9 0 0 1 12.8 12.8M18.4 5.6A9 9 0 0 0 5.6 18.4"/></svg>',
   cialo: '<svg viewBox="0 0 24 24"><path d="M6 9v6M3.5 10v4M18 9v6m2.5-5v4M6 12h12"/></svg>',
   dieta: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M3 4v6M1 7h4M21 4v7a2 2 0 0 1-2 2v7"/></svg>',
@@ -3460,6 +3945,28 @@ function toggleDrawer(open) {
 // === AKCJE (kliknięcia) ===
 const ACT = {
   go: el => { state.screen = el.dataset.to; toggleDrawer(false); window.scrollTo(0, 0); render(); },
+  aiStartReview: () => aiStartReview(),
+  aiSend: () => aiSendFromComposer(),
+  aiApply: () => aiApplyPending(),
+  aiDiscard: () => { aiChat.pendingActions = []; render(); },
+  aiClear: () => {
+    if (!confirm('Wyczyścić tę rozmowę? Niezastosowane propozycje też zostaną odrzucone.')) return;
+    aiChat.messages = []; aiChat.pendingActions = []; aiChat.error = ''; render();
+  },
+  motivation: () => {
+    if (state.screen !== 'motywacja') state.motivationReturnScreen = state.screen;
+    state.screen = 'motywacja';
+    toggleDrawer(false);
+    window.scrollTo(0, 0);
+    render();
+  },
+  motivationBack: () => {
+    const previous = state.motivationReturnScreen;
+    state.screen = previous && previous !== 'motywacja' && SCREENS[previous] ? previous : 'dzis';
+    state.motivationReturnScreen = null;
+    window.scrollTo(0, 0);
+    render();
+  },
   drawer: () => toggleDrawer(),
   theme: el => { data.ui.theme = el.dataset.id; data.ui.acc = null; data.ui.acc2 = null; data.ui.bg = null; save(); render(); },
   uiReset: () => { data.ui.acc = null; data.ui.acc2 = null; data.ui.bg = null; save(); render(); },
@@ -3654,14 +4161,13 @@ const ACT = {
     save(); render();
   },
   pushEnable: async () => {
-    if (!/Android/i.test(navigator.userAgent || '')) return alert('Włącz powiadomienia, otwierając Life OS na Androidzie.');
-    if (!window.FB || !window.FB.enablePush) return alert('Firebase Messaging nie jest gotowy. Odśwież stronę i spróbuj ponownie.');
-    try { await window.FB.enablePush(); render(); alert('Powiadomienia włączone na tym Androidzie.'); }
+    if (!window.FB || !window.FB.enablePush) return alert('Konfiguracja powiadomień nie jest gotowa. Odśwież stronę i spróbuj ponownie.');
+    try { await window.FB.enablePush(data.reminders || []); render(); alert('Powiadomienia włączone na tym urządzeniu.'); }
     catch (e) { alert('Nie udało się włączyć powiadomień: ' + (e.message || e)); }
   },
   pushDisable: async () => {
     if (!window.FB || !window.FB.disablePush) return;
-    try { await window.FB.disablePush(); render(); alert('Powiadomienia wyłączone na tym Androidzie.'); }
+    try { await window.FB.disablePush(); render(); alert('Powiadomienia wyłączone na tym urządzeniu.'); }
     catch (e) { alert('Nie udało się wyłączyć powiadomień: ' + (e.message || e)); }
   },
   evOk: el => { day(state.date).ev.ok = +el.dataset.v; save(); render(); },
@@ -3734,8 +4240,8 @@ const ACT = {
   syncLogin: () => syncAuth('login'),
   syncRegister: () => syncAuth('register'),
   syncLogout: async () => {
-    if (window.FB && localStorage.getItem('lifeos.pushToken')) {
-      try { await window.FB.disablePush(); } catch (e) { console.warn('Nie udało się usunąć push tokenu przy wylogowaniu.', e); }
+    if (window.FB && (localStorage.getItem('lifeos.pushEnabled') === '1' || localStorage.getItem('lifeos.pushToken'))) {
+      try { await window.FB.disablePush(); } catch (e) { console.warn('Nie udało się usunąć subskrypcji Web Push przy wylogowaniu.', e); }
     }
     if (window.FB) await window.FB.signOut();
     syncSet('local'); render();
@@ -3918,6 +4424,7 @@ const ACT = {
 
 // === AKCJE (zmiany w polach) ===
 const CHG = {
+  aiModel: el => { aiChat.model = el.value === 'strong' ? 'strong' : 'economy'; localStorage.setItem(AI_MODEL_KEY, aiChat.model); render(); },
   shotP: (el) => { const p = shotP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
   shotY: (el) => { shotP().y = el.value; render(); },
   statP: (el) => { const p = statP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
@@ -4158,6 +4665,13 @@ document.addEventListener('input', e => {
   box.innerHTML = list.length ? `<div class="mut" style="margin:6px 0 4px">Podpowiedzi (kliknij, żeby wstawić):</div><div class="pills">${list.map(n => `<button data-act="hintPick" data-s="${el.dataset.s}" data-m="${el.dataset.m}" data-v="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : '';
 });
 
+document.addEventListener('keydown', e => {
+  if (e.target && e.target.id === 'aiUserMessage' && e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    aiSendFromComposer();
+  }
+});
+
 // === ZDARZENIA (delegacja) ===
 document.addEventListener('click', e => {
   if (e.target.id === 'sheet') return closeSheet();
@@ -4174,6 +4688,12 @@ setInterval(() => {
   const e = document.getElementById('elapsed');
   if (e && data.draft) e.textContent = fmtT(Math.floor((Date.now() - data.draft.start) / 1000));
 }, 1000);
+setInterval(() => {
+  if (pruneExpiredReminders()) render();
+}, 60_000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && pruneExpiredReminders()) render();
+});
 render();
 // Start synchronizacji: gdy moduł Firebase już działa albo po zdarzeniu fb-ready
 if (window.FB || window.FB_ERROR) syncInit(); else document.addEventListener('fb-ready', syncInit, { once: true });

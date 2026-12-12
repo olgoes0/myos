@@ -45,8 +45,12 @@ h1+.sub{color:var(--mut);margin:0 2px 16px;font-size:15px}
 .top .left{grid-column:1;grid-row:1;display:flex;align-items:center;gap:12px}
 .top .right{grid-column:3;grid-row:1;justify-content:flex-end}
 .top-motto{grid-column:2;grid-row:1;display:flex;min-width:0;flex-direction:column;align-items:center;gap:2px;text-align:center;line-height:1.15}
-.top-motto-title{font-size:16px;font-weight:900;letter-spacing:.015em;color:var(--acc);white-space:nowrap}
-.top-motto-quote{font-size:13px;font-weight:800;letter-spacing:.005em;color:var(--txt);white-space:nowrap}
+.top-motto-link{display:flex;flex-direction:column;align-items:center;justify-content:center;max-width:100%;min-height:0;margin:0;padding:0 6px;border:0;border-radius:8px;background:transparent;box-shadow:none;color:inherit;font:inherit;line-height:1.15;text-align:center;white-space:normal}
+.top-motto-link:hover{border-color:transparent;background:color-mix(in srgb,var(--acc) 9%,transparent)}
+.top-motto-link:focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:2px}
+.top-motto-link strong{display:block}
+.top-motto-title{font-size:16px;font-weight:900;letter-spacing:.015em;color:var(--acc);white-space:nowrap;text-decoration:underline dotted color-mix(in srgb,var(--acc) 52%,transparent);text-underline-offset:4px}
+.top-motto-quote{font-size:13px;font-weight:800;letter-spacing:.005em;color:var(--txt);white-space:nowrap;text-decoration:underline dotted color-mix(in srgb,var(--acc) 45%,transparent);text-underline-offset:3px}
 .logo{font-weight:900;font-size:19px;letter-spacing:-.01em}
 .logo b{background:linear-gradient(90deg,var(--acc),var(--acc2));-webkit-background-clip:text;background-clip:text;color:transparent}
 .top .right{display:flex;align-items:center;gap:8px}
@@ -451,10 +455,52 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
 .drill-external-link:hover{filter:brightness(1.06)}
 .hall-plan-card h3,.journal-card h3{margin:2px 0 0;font-size:19px;overflow-wrap:anywhere}
 .hall-plan-card,.journal-card{overflow:hidden}
+.motivation-hero{display:flex;align-items:center;gap:16px;margin:14px 0;background:linear-gradient(135deg,var(--hero-a),var(--card) 82%);border-color:var(--line2)}
+.motivation-hero-icon{display:grid;place-items:center;flex:0 0 68px;width:68px;height:68px;border-radius:22px;background:linear-gradient(135deg,var(--acc),var(--acc2));color:var(--acc-txt);font-size:36px;box-shadow:0 10px 22px -12px var(--acc)}
+.motivation-kicker{margin-bottom:5px;color:var(--mut);font-size:11px;font-weight:900;letter-spacing:.14em}
+.motivation-quote{font-size:clamp(17px,4vw,22px);font-weight:900;line-height:1.25;letter-spacing:-.015em}
+.motivation-empty{text-align:center;padding:28px 18px;border-style:dashed}
+.motivation-play{display:grid;place-items:center;width:58px;height:58px;margin:0 auto 12px;border:1px solid var(--line2);border-radius:20px;background:var(--chip-bg);color:var(--acc);font-size:22px}
+.motivation-empty h2{margin:6px 0;font-size:19px;line-height:1.25}
+.motivation-empty p{margin:0;color:var(--mut)}
+.motivation-back{margin-top:4px}
+.ai-day-launch{display:flex;align-items:center;gap:12px;width:100%;min-height:68px;margin:0 0 14px;padding:12px 16px;border:1px solid var(--line2);border-radius:18px;background:linear-gradient(120deg,color-mix(in srgb,var(--acc) 10%,var(--card)),var(--card));text-align:left;box-shadow:0 6px 18px -15px var(--acc)}
+.ai-day-launch:hover{border-color:var(--acc2);background:linear-gradient(120deg,color-mix(in srgb,var(--acc) 15%,var(--card)),var(--card))}
+.ai-day-icon{display:grid;place-items:center;flex:0 0 42px;width:42px;height:42px;border-radius:14px;background:linear-gradient(135deg,var(--acc),var(--acc2));color:var(--acc-txt);font-size:22px}
+.ai-day-copy{display:flex;min-width:0;flex:1;flex-direction:column;line-height:1.25}
+.ai-day-copy b{font-size:14px}
+.ai-day-copy small{margin-top:3px;color:var(--mut);font-size:12px;font-weight:500;white-space:normal}
+.ai-day-arrow{color:var(--acc);font-size:22px;font-weight:900}
+.ai-privacy{padding:13px 16px;border-style:dashed}
+.ai-privacy>b{display:block;margin-bottom:3px}
+.ai-controls{display:grid;grid-template-columns:minmax(200px,.7fr) minmax(0,1.3fr);gap:16px;align-items:end}
+.ai-usage{min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card2)}
+.ai-usage>div:first-child{display:flex;justify-content:space-between;gap:10px;font-size:12px}
+.ai-usage>div:first-child span{font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ai-usage-track{height:7px;margin:8px 0;border-radius:99px;background:var(--line);overflow:hidden}
+.ai-usage-track i{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--ok),var(--acc2))}
+.ai-usage small{display:block;color:var(--mut);font-size:11px;line-height:1.35}
+.ai-welcome{text-align:center;padding:24px 18px}
+.ai-welcome h2{margin:0 0 5px;font-size:20px}
+.ai-welcome p{margin:0 0 14px;color:var(--mut)}
+.ai-chat{display:flex;flex-direction:column;gap:9px;margin:12px 0}
+.ai-message{max-width:min(92%,700px);padding:11px 14px;border:1px solid var(--line);border-radius:17px;background:var(--card);box-shadow:0 2px 8px -7px var(--shadow);white-space:pre-wrap;overflow-wrap:anywhere}
+.ai-message>b{display:block;margin-bottom:3px;color:var(--mut);font-size:11px;letter-spacing:.04em}
+.ai-message.from-user{align-self:flex-end;background:linear-gradient(135deg,var(--acc),var(--acc2));border-color:transparent;color:var(--acc-txt)}
+.ai-message.from-user>b{color:color-mix(in srgb,var(--acc-txt) 82%,transparent)}
+.ai-message.from-ai{align-self:flex-start}
+.ai-pending{border-color:color-mix(in srgb,var(--acc) 48%,var(--line));background:linear-gradient(135deg,color-mix(in srgb,var(--acc) 7%,var(--card)),var(--card))}
+.ai-pending ul{margin:8px 0 12px;padding-left:22px}
+.ai-pending li{margin:7px 0;overflow-wrap:anywhere}
+.ai-actions{flex-wrap:wrap}
+.ai-composer textarea{min-height:88px}
+.ai-back{margin:2px 4px}
+@media(max-width:520px){.ai-controls{grid-template-columns:1fr;gap:10px}.ai-message{max-width:97%}.ai-actions>*{flex:1 1 140px}}
 @media(max-width:520px){.drill-card-actions{flex-wrap:wrap}.drill-card-actions button{min-width:calc(33.333% - 6px)}.drill-video{max-height:52vh}.drill-category-picker{gap:6px}}
+@media(max-width:440px){.motivation-hero{align-items:flex-start;gap:12px;padding:16px}.motivation-hero-icon{flex-basis:56px;width:56px;height:56px;border-radius:18px;font-size:30px}}
 @media(max-width:680px){
   .top{grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;padding:8px 12px}
-  .timerbar{top:100px}
+  .timerbar{top:120px}
   .top .left{grid-column:1;grid-row:1;gap:8px}
   .top .right{grid-column:2;grid-row:1}
   .top-motto{grid-column:1/-1;grid-row:2;padding-top:1px}
@@ -470,9 +516,13 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
     <button class="iconbtn" data-act="drawer" aria-label="menu">☰</button>
     <div class="logo">Life <b>OS</b></div>
   </div>
-  <div class="top-motto" aria-label="Motyw przewodni">
-    <strong class="top-motto-title">Trust The Process.</strong>
-    <strong class="top-motto-quote">“One missed shot isn’t the end of the world.”</strong>
+  <div class="top-motto" aria-label="Otwórz strefę motywacji">
+    <button type="button" class="top-motto-link" data-act="motivation" aria-label="Otwórz strefę motywacji — Trust The Process.">
+      <strong class="top-motto-title">Trust The Process.</strong>
+    </button>
+    <button type="button" class="top-motto-link" data-act="motivation" aria-label="Otwórz strefę motywacji — One missed shot isn’t the end of the world.">
+      <strong class="top-motto-quote">“One missed shot isn’t the end of the world.”</strong>
+    </button>
   </div>
   <div class="right">
     <button class="iconbtn" data-act="go" data-to="dzis" aria-label="dziś">🏠</button>
@@ -494,16 +544,30 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
 <div id="sheet" class="sheet hidden"><div class="box" id="sheetBox"></div></div>
 
 <script type="module">
-// Firebase (logowanie + Firestore + opcjonalne powiadomienia push).
-import { firebaseConfig, webPushVapidKey, pushBackendDeployed } from './firebase-config.js';
+// Firebase is used for sign-in and cross-device app-data sync; Web Push is sent by the Cloudflare Worker.
+import { firebaseConfig, webPushVapidKey, pushBackendDeployed, cloudflareWorkerUrl } from './firebase-config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js';
 import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, doc, getDoc, setDoc, deleteDoc, getDocs, collection, query, orderBy } from 'https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js';
-let messagingSDK = null;
-const loadMessagingSDK = async () => {
-  if (!messagingSDK) messagingSDK = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js');
-  return messagingSDK;
-};
+
+function vapidKeyBytes(value) {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4);
+  return Uint8Array.from(atob(padded), character => character.charCodeAt(0));
+}
+async function pushWorkerRequest(path, body, currentUser) {
+  if (!cloudflareWorkerUrl) throw new Error('Brakuje adresu Cloudflare Worker w firebase-config.js.');
+  if (!currentUser) throw new Error('Najpierw zaloguj się do Life OS.');
+  const token = await currentUser.getIdToken();
+  const response = await fetch(`${cloudflareWorkerUrl.replace(/\/+$/, '')}${path}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  let result = {};
+  try { result = await response.json(); } catch (error) { /* handled by the status check below */ }
+  if (!response.ok) throw new Error(result.error || `Cloudflare Worker zwrócił błąd ${response.status}.`);
+  return result;
+}
 try {
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
@@ -511,77 +575,74 @@ try {
   window.FB = {
     auth, db, doc, getDoc, setDoc, deleteDoc, getDocs, collection, query, orderBy, projectId: firebaseConfig.projectId,
     pushVapidConfigured: !!webPushVapidKey,
+    pushWorkerConfigured: !!cloudflareWorkerUrl,
     pushBackendDeployed: !!pushBackendDeployed,
-    pushConfigured: !!webPushVapidKey && !!pushBackendDeployed,
+    pushConfigured: !!webPushVapidKey && !!cloudflareWorkerUrl && !!pushBackendDeployed,
     signIn: (e, p) => signInWithEmailAndPassword(auth, e, p),
     register: (e, p) => createUserWithEmailAndPassword(auth, e, p),
     signOut: () => signOut(auth),
     onUser: cb => onAuthStateChanged(auth, cb),
-    enablePush: async () => {
-      if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Firebase.');
+    enablePush: async (reminders = []) => {
+      if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Life OS.');
       if (!webPushVapidKey) throw new Error('Brakuje publicznego klucza VAPID w firebase-config.js.');
-      if (!pushBackendDeployed) throw new Error('Serwer przypomnień Firebase nie został jeszcze wdrożony.');
-      if (!/Android/i.test(navigator.userAgent || '')) throw new Error('Powiadomienia są skonfigurowane tylko dla Androida.');
+      if (!cloudflareWorkerUrl) throw new Error('Brakuje adresu Cloudflare Worker w firebase-config.js.');
+      if (!pushBackendDeployed) throw new Error('Cloudflare Worker z D1 nie został jeszcze skonfigurowany i wdrożony.');
+      if (!window.isSecureContext) throw new Error('Powiadomienia web push wymagają bezpiecznego połączenia HTTPS.');
       if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) throw new Error('Ta przeglądarka nie obsługuje powiadomień.');
       const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
-      if (permission !== 'granted') throw new Error('Nie przyznano zgody na powiadomienia w Chrome.');
-      const sdk = await loadMessagingSDK();
-      if (!await sdk.isSupported()) throw new Error('Firebase Messaging nie jest obsługiwany w tej przeglądarce.');
+      if (permission !== 'granted') throw new Error('Nie przyznano zgody na powiadomienia w tej przeglądarce.');
       const registration = await navigator.serviceWorker.ready;
-      const messaging = sdk.getMessaging(app);
-      const previousToken = localStorage.getItem('lifeos.pushToken');
-      const previousUid = localStorage.getItem('lifeos.pushUid');
-      if (previousToken && previousUid !== auth.currentUser.uid) {
-        await sdk.deleteToken(messaging);
-        localStorage.removeItem('lifeos.pushToken');
-        localStorage.removeItem('lifeos.pushUid');
+      if (!registration.pushManager) throw new Error('Ta przeglądarka nie obsługuje standardowych powiadomień Web Push.');
+      const applicationServerKey = vapidKeyBytes(webPushVapidKey);
+      let subscription = await registration.pushManager.getSubscription();
+      if (subscription) {
+        const existingKey = subscription.options && subscription.options.applicationServerKey;
+        const matchesKey = existingKey && new Uint8Array(existingKey).length === applicationServerKey.length &&
+          new Uint8Array(existingKey).every((byte, index) => byte === applicationServerKey[index]);
+        if (!matchesKey) {
+          await pushWorkerRequest('/v1/push/unsubscribe', { endpoint: subscription.endpoint }, auth.currentUser).catch(() => {});
+          await subscription.unsubscribe();
+          subscription = null;
+        }
       }
-      const token = await sdk.getToken(messaging, { vapidKey: webPushVapidKey, serviceWorkerRegistration: registration });
-      if (!token) throw new Error('Firebase nie zwrócił tokenu tego urządzenia.');
-      if (previousToken && previousToken !== token && previousUid === auth.currentUser.uid) {
-        await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', encodeURIComponent(previousToken))).catch(() => {});
-      }
-      const tokenId = encodeURIComponent(token);
-      await setDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', tokenId), {
-        token, platform: 'android', scope: registration.scope, updatedAt: Date.now()
-      }, { merge: true });
-      localStorage.setItem('lifeos.pushToken', token);
+      if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey });
+      await pushWorkerRequest('/v1/push/subscribe', {
+        subscription: subscription.toJSON(), scope: registration.scope,
+        reminders: Array.isArray(reminders) ? reminders : []
+      }, auth.currentUser);
+      localStorage.setItem('lifeos.pushEnabled', '1');
       localStorage.setItem('lifeos.pushUid', auth.currentUser.uid);
-      if (!window.__lifeosOnMessage) {
-        window.__lifeosOnMessage = sdk.onMessage(messaging, payload => {
-          const n = payload.notification || {}, title = payload.data?.title || n.title || 'Life OS';
-          navigator.serviceWorker.ready.then(reg => reg.showNotification(title, {
-            body: payload.data?.body || n.body || 'Masz zaplanowane przypomnienie.',
-            icon: new URL('icon-192.png', registration.scope).href,
-            data: { url: payload.data?.url || registration.scope }
-          })).catch(() => {});
-        });
-      }
-      return token;
+      return subscription;
+    },
+    syncPushSchedule: async reminders => {
+      if (!auth.currentUser) throw new Error('Najpierw zaloguj się do Life OS.');
+      return pushWorkerRequest('/v1/push/schedule', { reminders: Array.isArray(reminders) ? reminders : [] }, auth.currentUser);
     },
     disablePush: async () => {
-      const token = localStorage.getItem('lifeos.pushToken');
-      const tokenUid = localStorage.getItem('lifeos.pushUid');
-      if (!token) return;
+      const uid = localStorage.getItem('lifeos.pushUid');
       const errors = [];
-      if (auth.currentUser && tokenUid === auth.currentUser.uid) {
-        try { await deleteDoc(doc(db, 'users', auth.currentUser.uid, 'pushTokens', encodeURIComponent(token))); }
-        catch (e) { errors.push(e); }
-      }
-      if (webPushVapidKey) {
-        try { const sdk = await loadMessagingSDK(); await sdk.deleteToken(sdk.getMessaging(app)); }
-        catch (e) { errors.push(e); }
-      }
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        const subscription = registration.pushManager && await registration.pushManager.getSubscription();
+        if (subscription) {
+          if (auth.currentUser && uid === auth.currentUser.uid) {
+            try { await pushWorkerRequest('/v1/push/unsubscribe', { endpoint: subscription.endpoint }, auth.currentUser); }
+            catch (error) { errors.push(error); }
+          }
+          try { await subscription.unsubscribe(); } catch (error) { errors.push(error); }
+        }
+      } catch (error) { errors.push(error); }
+      localStorage.removeItem('lifeos.pushEnabled');
       localStorage.removeItem('lifeos.pushToken');
       localStorage.removeItem('lifeos.pushUid');
-      if (errors.length) throw new Error('Lokalne powiadomienia wyłączono, ale Firebase nie potwierdził usunięcia tokenu. Połącz się z internetem i spróbuj ponownie.');
+      if (errors.length) throw new Error('Powiadomienia wyłączono w tej przeglądarce, ale Worker nie potwierdził usunięcia urządzenia. Połącz się z internetem i spróbuj ponownie.');
     }
   };
 } catch (e) { window.FB_ERROR = e.message; }
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-foods-favorites-6" defer></script>
+<script src="app.js?v=20261121-reminders-day-view-1" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>
