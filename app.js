@@ -1283,19 +1283,19 @@ function koszPomiary() {
 // === RZUTY: główne kategorie (do wyboru przy pomiarze) + drille rzutowe z zakładki Drille ===
 const SHOT_CATS = ['Catch and Shoot 3', 'Catch and Shoot Midrange', 'Off the Dribble 3', 'Off the Dribble Midrange', 'Pull-up 3', 'Pull-up Midrange', 'Step-back 3', 'Fadeaway', 'Floater', 'Hook shot', 'Layup', 'Rzut wolny'];
 const SHOT_MAP_ZONES = [
-  { id: 'layups', label: 'Layups', short: 'LAYUPS', x: 280, y: 86, w: 104, h: 54 },
-  { id: 'paint', label: 'Paint', short: 'PAINT', x: 280, y: 162, w: 168, h: 72 },
-  { id: 'free_throw', label: 'Free Throw', short: 'FREE THROW', x: 280, y: 252, w: 118, h: 56 },
-  { id: 'corner3_left', label: 'Left Corner 3', short: 'CORNER 3 L', x: 88, y: 205, w: 136, h: 72 },
-  { id: 'corner3_right', label: 'Right Corner 3', short: 'CORNER 3 R', x: 472, y: 205, w: 136, h: 72 },
-  { id: 'mid_corner_left', label: 'Left Mid-Range Corner', short: 'MID CORNER L', x: 88, y: 302, w: 118, h: 58 },
-  { id: 'mid_corner_right', label: 'Right Mid-Range Corner', short: 'MID CORNER R', x: 472, y: 302, w: 118, h: 58 },
-  { id: 'mid_wing_left', label: 'Left Mid-Range Wing', short: 'MID WING L', x: 150, y: 375, w: 118, h: 58 },
-  { id: 'mid_top', label: 'Mid-Range Top', short: 'MID TOP', x: 280, y: 375, w: 118, h: 58 },
-  { id: 'mid_wing_right', label: 'Right Mid-Range Wing', short: 'MID WING R', x: 410, y: 375, w: 118, h: 58 },
-  { id: 'wing3_left', label: 'Left 3PT Wing', short: 'WING 3 L', x: 150, y: 455, w: 118, h: 62 },
-  { id: 'top3', label: 'Top of the Key 3', short: 'TOP KEY 3', x: 280, y: 455, w: 124, h: 62 },
-  { id: 'wing3_right', label: 'Right 3PT Wing', short: 'WING 3 R', x: 410, y: 455, w: 118, h: 62 }
+  { id: 'layups', label: 'Layups', short: 'LAYUPS', x: 370, y: 112, w: 88, h: 40 },
+  { id: 'paint', label: 'Paint', short: 'PAINT', x: 370, y: 202, w: 88, h: 40 },
+  { id: 'free_throw', label: 'Free Throw', short: 'FREE THROW', x: 370, y: 283, w: 106, h: 40 },
+  { id: 'corner3_left', label: 'Left Corner 3', short: 'CORNER 3 L', x: 48, y: 142, w: 74, h: 40 },
+  { id: 'corner3_right', label: 'Right Corner 3', short: 'CORNER 3 R', x: 692, y: 142, w: 74, h: 40 },
+  { id: 'mid_corner_left', label: 'Left Mid-Range Corner', short: 'MID CORNER L', x: 150, y: 115, w: 108, h: 40 },
+  { id: 'mid_corner_right', label: 'Right Mid-Range Corner', short: 'MID CORNER R', x: 590, y: 115, w: 108, h: 40 },
+  { id: 'mid_wing_left', label: 'Left Mid-Range Wing', short: 'MID WING L', x: 210, y: 307, w: 102, h: 40 },
+  { id: 'mid_top', label: 'Mid-Range Top', short: 'MID TOP', x: 370, y: 337, w: 98, h: 40 },
+  { id: 'mid_wing_right', label: 'Right Mid-Range Wing', short: 'MID WING R', x: 530, y: 307, w: 102, h: 40 },
+  { id: 'wing3_left', label: 'Left 3PT Wing', short: 'WING 3 L', x: 150, y: 385, w: 84, h: 40 },
+  { id: 'top3', label: 'Top of the Key 3', short: 'TOP KEY 3', x: 370, y: 442, w: 102, h: 40 },
+  { id: 'wing3_right', label: 'Right 3PT Wing', short: 'WING 3 R', x: 590, y: 385, w: 84, h: 40 }
 ];
 const SHOT_MAP_ZONE_ALIASES = {
   rim: 'layups', paint_left: 'paint', paint_right: 'paint',
@@ -1476,26 +1476,26 @@ function shotMapSvg(filter, draft) {
     const title = `${zone.label}: ${historic.att ? `${historic.made}/${historic.att}, ${shotMapPercent(historic.made, historic.att)} in selected period` : 'no shots in selected period'}${current ? `; current session ${current.made}/${current.att}` : ''}`;
     return `<g class="shot-map-zone${selected ? ' selected' : ''}" role="button" tabindex="0" data-act="shotMapZonePick" data-zone="${zone.id}" aria-label="${esc(title)}">
       <title>${esc(title)}</title><rect x="${zone.x - zone.w / 2}" y="${zone.y - zone.h / 2}" width="${zone.w}" height="${zone.h}" rx="8" fill="${shotMapHeatColor(colorSource.made, colorSource.att)}"/>
-      <text class="shot-map-zone-title" x="${zone.x}" y="${zone.y - 11}" text-anchor="middle">${esc(zone.short)}</text>
+      <text class="shot-map-zone-title" x="${zone.x}" y="${zone.y - 10}" text-anchor="middle">${esc(zone.short)}</text>
       <text class="shot-map-zone-count" x="${zone.x}" y="${zone.y + 3}" text-anchor="middle">${display}</text>
-      <text class="shot-map-zone-pct" x="${zone.x}" y="${zone.y + 17}" text-anchor="middle">${pct}</text>
+      <text class="shot-map-zone-pct" x="${zone.x}" y="${zone.y + 15}" text-anchor="middle">${pct}</text>
     </g>`;
   }).join('');
-  return `<div class="shot-map-court-wrap"><svg class="shot-map-court" viewBox="0 0 560 640" role="group" aria-label="Clickable 13-zone basketball shot map">
+  return `<div class="shot-map-court-wrap"><svg class="shot-map-court" viewBox="0 0 740 680" role="group" aria-label="Clickable 13-zone basketball shot map">
     <defs><linearGradient id="shotMapWood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3df91"/><stop offset=".55" stop-color="#dfc363"/><stop offset="1" stop-color="#f0d982"/></linearGradient>
       <pattern id="shotMapGrain" width="56" height="42" patternUnits="userSpaceOnUse"><path d="M0 0H56M0 41H56M18 0V41M44 0V41" fill="none" stroke="#ad9147" stroke-opacity=".16" stroke-width="1"/></pattern></defs>
-    <rect x="16" y="14" width="528" height="612" rx="7" fill="url(#shotMapWood)" stroke="#fff7d5" stroke-width="5"/>
-    <rect x="20" y="18" width="520" height="604" fill="url(#shotMapGrain)"/>
+    <rect x="6" y="6" width="728" height="668" rx="7" fill="url(#shotMapWood)" stroke="#fff7d5" stroke-width="5"/>
+    <rect x="10" y="10" width="720" height="660" fill="url(#shotMapGrain)"/>
     <g class="shot-map-lines" fill="none" stroke="#554323" stroke-width="2.2">
-      <rect x="20" y="18" width="520" height="604"/>
-      <path d="M72 210V18M488 210V18M72 210Q280 476 488 210"/>
-      <rect x="220" y="18" width="120" height="228"/>
-      <circle cx="280" cy="246" r="60"/>
-      <line x1="220" y1="246" x2="340" y2="246"/>
-      <line x1="250" y1="44" x2="310" y2="44" stroke-width="4"/>
-      <circle cx="280" cy="65" r="13" stroke="#c94831" stroke-width="3"/>
-      <path d="M175 622A105 105 0 0 0 385 622"/>
-      <line x1="20" y1="622" x2="540" y2="622"/>
+      <rect x="10" y="10" width="720" height="660"/>
+      <path d="M50 192V10M690 192V10M50 192C97 329 227 422 370 422C513 422 643 329 690 192"/>
+      <rect x="255" y="10" width="230" height="268"/>
+      <circle cx="370" cy="278" r="85"/>
+      <line x1="255" y1="278" x2="485" y2="278"/>
+      <line x1="336" y1="66" x2="404" y2="66" stroke-width="4"/>
+      <circle cx="370" cy="84" r="13" stroke="#c94831" stroke-width="3"/>
+      <path d="M286 670Q370 502 454 670"/>
+      <line x1="10" y1="670" x2="730" y2="670"/>
     </g>
     ${zones}
   </svg></div>`;
@@ -1553,29 +1553,39 @@ function koszMapaRzutow() {
   const draftTotal = shotMapRecordTotals({ zones: draft.zones });
   const cells = (label, value) => `<div><div class="big" style="font-size:19px">${value}</div><div class="mut" style="font-size:12px">${label}</div></div>`;
   const editLabel = draft.editingId ? 'Edytuj trening rzutowy' : 'Nowy trening rzutowy';
-  return `<div class="sec"><h2>🎯 Mapa skuteczności</h2><small>13 stref · wybierasz miejsce i wpisujesz trafione / oddane</small></div>
+  return `<div class="sec shot-map-overview"><h2>🎯 Mapa skuteczności</h2><small>13 stref · wybierz miejsce i wpisz trafione / oddane</small></div>
   <div class="card shot-map-card">
-    <div class="sec" style="margin-top:0"><h2>${editLabel}</h2><small>Wyniki zapisują się w Koszu i synchronizują jak pozostałe dane.</small></div>
-    <div class="grid2 shot-map-meta">
-      <div><label>Data treningu</label><input id="shotMapDate" type="date" data-chg="shotMapMeta" data-f="date" value="${esc(draft.date)}"></div>
-      <div><label>Trening / drill <span class="mut">(puste = wszystkie w statystykach)</span></label>
-        <input id="shotMapDrill" list="shotMapDrillList" data-chg="shotMapMeta" data-f="drill" value="${esc(draft.drill)}" placeholder="np. Catch and Shoot 3">
-        <datalist id="shotMapDrillList">${knownDrills.map(name => `<option value="${esc(name)}">`).join('')}</datalist></div>
+    <div class="shot-map-workspace">
+      <aside class="shot-map-control-panel">
+        <div class="sec shot-map-control-heading"><h2>${editLabel}</h2><small>Wyniki zapisują się w Koszu i synchronizują jak pozostałe dane.</small></div>
+        <div class="grid2 shot-map-meta">
+          <div><label>Data treningu</label><input id="shotMapDate" type="date" data-chg="shotMapMeta" data-f="date" value="${esc(draft.date)}"></div>
+          <div><label>Trening / drill <span class="mut">(puste = wszystkie w statystykach)</span></label>
+            <input id="shotMapDrill" list="shotMapDrillList" data-chg="shotMapMeta" data-f="drill" value="${esc(draft.drill)}" placeholder="np. Catch and Shoot 3">
+            <datalist id="shotMapDrillList">${knownDrills.map(name => `<option value="${esc(name)}">`).join('')}</datalist></div>
+        </div>
+        <button class="soft shot-map-refresh" data-act="shotMapRefresh">Pokaż mapę dla wybranego drill’a</button>
+        <div class="shot-map-period-label"><b>Okres statystyk</b><span class="mut">${filter.drill ? `Drill: ${esc(filter.drill)}` : 'Wszystkie drille'} · ${fmtDate(filter.from === '0000-00-00' ? (filter.shots[0] ? filter.shots[0].date : filter.end) : filter.from)} – ${fmtDate(filter.end)}</span></div>
+        ${shotMapPeriodControls(filter.p)}
+        <div class="stats shot-map-summary">
+          ${cells('trafione', filter.made)}${cells('oddane', filter.att)}${cells('skuteczność', shotMapPercent(filter.made, filter.att))}${cells('rzuty opisane strefą', `${filter.mappedMade}/${filter.mappedAtt}`)}
+        </div>
+      </aside>
+      <section class="shot-map-court-panel" aria-label="Mapa rzutów na boisku">
+        ${shotMapSvg(filter, draft)}
+        <div class="shot-map-legend"><span><i class="shot-legend-swatch" style="background:#e2e8f0"></i>brak wpisu</span><span><i class="shot-legend-swatch" style="background:#ef4444"></i>niższa skuteczność</span><span><i class="shot-legend-swatch" style="background:#22c55e"></i>wyższa skuteczność</span></div>
+        <div class="hint shot-map-help">Kliknij małą strefę na boisku, aby dodać wynik. Kolor pokazuje skuteczność w wybranym okresie.</div>
+      </section>
     </div>
-    <button class="soft" data-act="shotMapRefresh" style="margin-top:8px">Pokaż mapę dla wybranego drill’a</button>
-    <div class="shot-map-period-label"><b>Okres statystyk</b><span class="mut">${filter.drill ? `Drill: ${esc(filter.drill)}` : 'Wszystkie drille'} · ${fmtDate(filter.from === '0000-00-00' ? (filter.shots[0] ? filter.shots[0].date : filter.end) : filter.from)} – ${fmtDate(filter.end)}</span></div>
-    ${shotMapPeriodControls(filter.p)}
-    <div class="stats shot-map-summary">
-      ${cells('trafione', filter.made)}${cells('oddane', filter.att)}${cells('skuteczność', shotMapPercent(filter.made, filter.att))}${cells('rzuty opisane strefą', `${filter.mappedMade}/${filter.mappedAtt}`)}
+    <div class="shot-map-entry-layout">
+      <div class="shot-map-entry-panel">${shotMapZoneEditor(draft)}</div>
+      <div class="shot-map-record-panel">
+        <label>Notatka do treningu (opcjonalnie)</label><input id="shotMapNote" value="${esc(draft.note || '')}" placeholder="np. po podaniu, zmęczenie, cel sesji">
+        <div class="stats shot-map-draft-summary">${cells('wpisane strefy', zonesInDraft)}${cells('trafione w szkicu', draftTotal.made)}${cells('oddane w szkicu', draftTotal.att)}${cells('skuteczność szkicu', shotMapPercent(draftTotal.made, draftTotal.att))}</div>
+        <div class="row keep shot-map-session-actions"><button class="pri grow" data-act="shotMapSave" ${zonesInDraft ? '' : 'disabled'}>${draft.editingId ? 'Zapisz zmiany treningu' : 'Zapisz trening rzutowy'}</button>
+          <button class="grow" data-act="shotMapReset">${draft.editingId ? 'Anuluj edycję' : 'Wyczyść szkic'}</button></div>
+      </div>
     </div>
-    ${shotMapSvg(filter, draft)}
-    <div class="shot-map-legend"><span><i class="shot-legend-swatch" style="background:#e2e8f0"></i>brak wpisu</span><span><i class="shot-legend-swatch" style="background:#ef4444"></i>niższa skuteczność</span><span><i class="shot-legend-swatch" style="background:#22c55e"></i>wyższa skuteczność</span></div>
-    <div class="hint shot-map-help">Kliknij strefę na boisku. Wynik w ramce oznacza dane z treningu, który właśnie układasz; kolor mapy pokazuje dotychczasową skuteczność w wybranym okresie. Zapisz strefę i przejdź do kolejnej.</div>
-    ${shotMapZoneEditor(draft)}
-    <label>Notatka do treningu (opcjonalnie)</label><input id="shotMapNote" value="${esc(draft.note || '')}" placeholder="np. po podaniu, zmęczenie, cel sesji">
-    <div class="stats shot-map-draft-summary">${cells('wpisane strefy', zonesInDraft)}${cells('trafione w szkicu', draftTotal.made)}${cells('oddane w szkicu', draftTotal.att)}${cells('skuteczność szkicu', shotMapPercent(draftTotal.made, draftTotal.att))}</div>
-    <div class="row keep shot-map-session-actions"><button class="pri grow" data-act="shotMapSave" ${zonesInDraft ? '' : 'disabled'}>${draft.editingId ? 'Zapisz zmiany treningu' : 'Zapisz trening rzutowy'}</button>
-      <button class="grow" data-act="shotMapReset">${draft.editingId ? 'Anuluj edycję' : 'Wyczyść szkic'}</button></div>
     ${filter.att > filter.mappedAtt ? '<div class="hint">Część pomiarów w tym okresie nie ma jeszcze przypisanych stref; wlicza się do sumy, ale nie jest kolorowana na mapie.</div>' : ''}
   </div>
   <details class="card shot-map-zone-details"><summary>Szczegółowe statystyki każdej strefy</summary><div class="shot-map-zone-list">${shotMapZoneRows(filter)}</div></details>
@@ -4345,8 +4355,10 @@ function render() {
     appRoot.classList.add('screen-enter');
   }
   lastRenderedScreen = state.screen;
-  // Tydzień używa całej szerokości strony (7 kolumn bez przewijania)
-  appRoot.classList.toggle('wide', state.screen === 'tydzien');
+  // Tydzień oraz mapa rzutów wykorzystują szerokość ekranu zamiast wąskiej kolumny.
+  const shotMapView = state.screen === 'kosz' && state.sub.kosz === 'rzuty';
+  appRoot.classList.toggle('wide', state.screen === 'tydzien' || shotMapView);
+  appRoot.classList.toggle('shot-map-view', shotMapView);
   const mainNav = document.getElementById('mainNav');
   if (mainNav && typeof mainNav.querySelectorAll === 'function') mainNav.querySelectorAll('[data-to]').forEach(button => {
     const active = button.dataset.to === state.screen;
