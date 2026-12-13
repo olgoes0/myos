@@ -12,7 +12,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,render,day,todayISO,dietaDzis,koszPomiary,koszDrille,koszHala,koszDziennik,koszMapaRzutow,screenKosz,cialoTrening,streaks,THEMES,parseEx,shotFields,readShot,shotMapDraft,shotMapFilter,shotMapSvg,shotMapRecordTotals,shotMapHeatColor,shotMapPercent,shotMapSaveSession,extraTotals,dayItems,fluidMl,dayMeals,weekSummary,dayComplete,areaSelect,areaLabel,isSchoolArea,isTrainingArea,screenDzis};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,render,day,todayISO,dietaDzis,koszPomiary,koszDrille,koszHala,koszDziennik,koszMapaRzutow,screenKosz,cialoTrening,streaks,THEMES,parseEx,shotFields,readShot,shotMapDraft,shotMapFilter,shotMapSvg,shotMapRecordTotals,shotMapHeatColor,shotMapPercent,SHOT_MAP_ZONES,normalizeShotMapZones,shotMapSaveSession,extraTotals,dayItems,fluidMl,dayMeals,weekSummary,dayComplete,areaSelect,areaLabel,isSchoolArea,isTrainingArea,screenDzis};', ctx);
 const X = ctx.X;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -147,27 +147,37 @@ run('rzuty: statystyki i wykres dla drilla i okresu', () => {
   ok(f.includes('placeholder="albo wpisz własny drill"'), '  pole na własny drill');
 });
 
+run('shot map: 13 English zones and larger corner tiles', () => {
+  const ids = ['layups', 'paint', 'free_throw', 'corner3_left', 'corner3_right', 'mid_corner_left', 'mid_corner_right', 'mid_wing_left', 'mid_top', 'mid_wing_right', 'wing3_left', 'top3', 'wing3_right'];
+  ok(JSON.stringify(X.SHOT_MAP_ZONES.map(zone => zone.id)) === JSON.stringify(ids), '  pełny zestaw 13 stref');
+  const labels = Object.fromEntries(X.SHOT_MAP_ZONES.map(zone => [zone.id, zone.label]));
+  ok(labels.layups === 'Layups' && labels.paint === 'Paint' && labels.free_throw === 'Free Throw' && labels.top3 === 'Top of the Key 3', '  angielskie nazwy obręczy, paint, free throw i top of the key');
+  ok(X.SHOT_MAP_ZONES.find(zone => zone.id === 'corner3_left').w >= 130 && X.SHOT_MAP_ZONES.find(zone => zone.id === 'corner3_right').w >= 130, '  lewy i prawy corner 3 mają szersze pola dotykowe');
+  const migrated = X.normalizeShotMapZones({ rim: { made: 1, att: 2 }, paint_left: { made: 2, att: 4 }, paint_right: { made: 3, att: 5 }, short_left: { made: 1, att: 3 }, mid_center: { made: 2, att: 4 } });
+  ok(migrated.layups.made === 1 && migrated.paint.made === 5 && migrated.mid_corner_left.made === 1 && migrated.mid_top.att === 4, '  stare wpisy łączą się z nowym układem bez utraty wyników');
+});
+
 run('Kosz: klikalna mapa skuteczności i agregacja statystyk stref', () => {
   const y = X.todayISO();
   X.data.shots = [{ id: 'legacy-shot', ts: 0, date: y, drill: 'Catch and Shoot 3', made: 10, att: 10 }];
   X.data.shotMapSessions = [
-    { id: 'map-1', ts: 1, date: y, drill: 'Catch and Shoot 3', made: 6, att: 15, zones: { top3: { made: 4, att: 10 }, rim: { made: 2, att: 5 } } },
-    { id: 'map-2', ts: 2, date: y, drill: 'Layup', made: 8, att: 10, zones: { rim: { made: 8, att: 10 } } }
+    { id: 'map-1', ts: 1, date: y, drill: 'Catch and Shoot 3', made: 6, att: 15, zones: { top3: { made: 4, att: 10 }, layups: { made: 2, att: 5 } } },
+    { id: 'map-2', ts: 2, date: y, drill: 'Layup', made: 8, att: 10, zones: { layups: { made: 8, att: 10 } } }
   ];
   X.state.shotMapDraft = { date: y, drill: 'Catch and Shoot 3', zones: { top3: { made: 2, att: 4 } }, zoneInputs: {}, selectedZone: 'top3', note: '', editingId: '' };
   vm.runInContext("shotP().mode = 'all';", ctx);
   let stats = X.shotMapFilter();
   ok(stats.shots.length === 1 && stats.made === 6 && stats.att === 15, '  filtr drill/okres ogranicza statystyki całej sesji');
-  ok(stats.zones.top3.made === 4 && stats.zones.top3.att === 10 && stats.zones.rim.made === 2, '  sumuje osobno trafione i oddane dla każdej strefy');
+  ok(stats.zones.top3.made === 4 && stats.zones.top3.att === 10 && stats.zones.layups.made === 2, '  sumuje osobno trafione i oddane dla każdej strefy');
   const svg = X.shotMapSvg(stats, X.shotMapDraft());
-  ok(svg.includes('data-act="shotMapZonePick"') && svg.includes('data-zone="top3"') && svg.includes('2/4 · wpis'), '  strefy na boisku są klikalne i pokazują szkic treningu');
+  ok(svg.includes('data-act="shotMapZonePick"') && svg.includes('data-zone="top3"') && svg.includes('2/4') && !svg.includes('wpis'), '  strefy na boisku są klikalne i pokazują szkic treningu');
   const html = X.koszMapaRzutow();
   ok(html.includes('Data treningu') && html.includes('Trening / drill') && html.includes('Zapisz trening rzutowy') && html.includes('Szczegółowe statystyki każdej strefy'), '  ekran zawiera formularz, heatmapę i tabelę stref');
   const total = X.shotMapRecordTotals({ zones: X.shotMapDraft().zones });
   ok(total.made === 2 && total.att === 4 && X.shotMapPercent(4, 10) === '40.0%', '  liczy sumę szkicu i procent strefy');
   X.shotMapDraft().drill = '';
   stats = X.shotMapFilter();
-  ok(stats.shots.length === 2 && stats.att === 25 && stats.zones.rim.att === 15, '  puste pole drill pokazuje sumę wszystkich drillów');
+  ok(stats.shots.length === 2 && stats.att === 25 && stats.zones.layups.att === 15, '  puste pole drill pokazuje sumę wszystkich drillów');
   X.state.screen = 'kosz'; X.state.sub.kosz = 'rzuty'; X.render();
   ok(getEl('app').innerHTML.includes('Mapa rzutów') && getEl('app').innerHTML.includes('shot-map-court'), '  nowa zakładka jest dostępna w Koszu');
 });
