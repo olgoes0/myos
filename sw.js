@@ -1,7 +1,7 @@
 // === SERVICE WORKER: offline cache + standard Web Push ===
 // Sieć ma pierwszeństwo, cache pozwala otworzyć aplikację offline.
-const CACHE = 'lifeos-v45';
-const FILES = ['./', './index.html', './app.js?v=20261121-ai-guided-interview-1', './produkty.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './firebase-config.js'];
+const CACHE = 'lifeos-v46';
+const FILES = ['./', './index.html', './app.js?v=20261121-shot-map-1', './produkty.js', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png', './firebase-config.js'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)));

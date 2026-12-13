@@ -46,7 +46,10 @@ const legacyData = {
     { id: 'hallTemplate', name: 'Stara hala', hallId: 'old-hall', days: [0] },
     { id: 'normalTemplate', name: 'Szkoła', days: [0] }
   ],
-  shots: [{ id: 'shot-old', date: '2026-01-05', drill: 'rzut', made: 2, att: 5 }],
+  shots: [
+    { id: 'shot-old', date: '2026-01-05', drill: 'rzut', made: 2, att: 5 },
+    { id: 'map-legacy', date: '2026-01-05', drill: 'Legacy map drill', made: 3, att: 5, zones: { top3: { made: 3, att: 5 } }, source: 'shot-map' }
+  ],
   drills: [{ id: 'drill-old', name: 'Stary drill', block: 'rzut' }],
   hala: [{ id: 'old-hall', name: 'Stary plan', dow: 0 }],
   logs: [{ id: 'old-log', date: '2026-01-05', type: 'hala' }],
@@ -74,7 +77,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,state,render,screenKosz,koszDrille,koszHala,koszDziennik,drillDetailHtml,normalizeExternalUrl,activeDrills,openDrillEditor,openHallPlan,openTrainingJournal,openDrillJournal,openDrillVideoDb,storeDrillVideo,readDrillVideo,removeDrillVideo,koszLegacyExport,koszLegacyClear,saveDrill,saveHallPlan,saveTrainingJournal,saveDrillJournal};', ctx);
+  '\n;globalThis.X={data,state,render,todayISO,normalizeKoszData,screenKosz,koszDrille,koszHala,koszDziennik,koszMapaRzutow,shotMapDraft,shotMapFilter,shotMapSaveSession,shotMapEdit,shotMapDelete,shotMapRecordTotals,drillDetailHtml,normalizeExternalUrl,activeDrills,openDrillEditor,openHallPlan,openTrainingJournal,openDrillJournal,openDrillVideoDb,storeDrillVideo,readDrillVideo,removeDrillVideo,koszLegacyExport,koszLegacyClear,saveDrill,saveHallPlan,saveTrainingJournal,saveDrillJournal};', ctx);
 const X = ctx.X;
 let count = 0;
 function ok(condition, message) {
@@ -84,7 +87,11 @@ function ok(condition, message) {
 }
 async function main() {
   ok(X.data.koszMigrationPending === true, 'stare dane wymagają eksportu przed wyczyszczeniem');
-  ok(X.data.shots.length === 1 && X.data.drills.some(d => d.id === 'drill-old'), 'stare wpisy są zachowane przed eksportem');
+  ok(X.data.shots.length === 1 && X.data.drills.some(d => d.id === 'drill-old'), 'stare pomiary i drille są zachowane przed eksportem');
+  ok(Array.isArray(X.data.shotMapSessions) && X.data.shotMapSessions.some(item => item.id === 'map-legacy') && X.data.shots.every(item => item.source !== 'shot-map'), 'wpisy mapy są migrowane ze starej listy do osobnej kolekcji');
+  const mapOnly = { koszSchemaVersion: 0, shots: [{ id: 'map-only', date: '2026-01-05', drill: 'Only map', made: 1, att: 2, zones: { rim: { made: 1, att: 2 } }, source: 'shot-map' }] };
+  X.normalizeKoszData(mapOnly, mapOnly);
+  ok(!mapOnly.koszMigrationPending && mapOnly.shots.length === 0 && mapOnly.shotMapSessions.some(item => item.id === 'map-only'), 'samotne wpisy mapy są zachowywane bez uruchamiania migracji starych sekcji');
   X.state.screen = 'kosz'; X.state.sub.kosz = 'drille'; X.render();
   ok(getElement('app').innerHTML.includes('1. Pobierz kopię JSON'), 'Kosz pokazuje jednoznaczny, dwuetapowy ekran migracji');
 
@@ -118,8 +125,31 @@ async function main() {
   X.koszLegacyClear();
   ok(!X.data.koszMigrationPending && X.data.koszSchemaVersion === 1, 'potwierdzenie kończy migrację Kosza');
   ok(X.data.shots.length === 0 && X.data.hala.length === 0 && X.data.logs.length === 0 && X.data.prios.length === 0 && X.data.diag.length === 0, 'stare pomiary, plany, dzienniki i priorytety są wyczyszczone');
+  ok(X.data.shotMapSessions.length === 1 && X.data.shotMapSessions[0].id === 'map-legacy', 'oddzielna kolekcja mapy rzutów przeżywa czyszczenie migracji Kosza');
   ok(X.data.drills.length === 1 && X.data.drills[0].id === 'new-drill' && X.data.hallPlans.length === 1 && X.data.trainingJournal.length === 1, 'nowe drille, plany i wpisy utworzone przed migracją zostają zachowane');
   ok(!X.data.template.some(t => t.hallId) && X.data.template.some(t => t.id === 'normalTemplate'), 'stary blok hali znika z tygodnia, inne bloki pozostają');
+
+  X.state.screen = 'kosz'; X.state.sub.kosz = 'rzuty'; X.render();
+  ok(getElement('app').innerHTML.includes('Mapa rzutów') && getElement('app').innerHTML.includes('shot-map-court'), 'nowa mapa jest dostępna jako zakładka Kosza');
+  const mapDate = X.todayISO();
+  X.state.shotMapDraft = { date: mapDate, drill: 'Catch and Shoot 3', zones: { top3: { made: 4, att: 10 }, rim: { made: 2, att: 5 } }, zoneInputs: {}, selectedZone: '', note: 'Po podaniu', editingId: '' };
+  getElement('shotMapDate').value = mapDate; getElement('shotMapDrill').value = 'Catch and Shoot 3'; getElement('shotMapNote').value = 'Po podaniu';
+  X.shotMapSaveSession();
+  const mapSession = X.data.shotMapSessions.find(item => item.source === 'shot-map' && item.drill === 'Catch and Shoot 3');
+  ok(mapSession && mapSession.made === 6 && mapSession.att === 15 && mapSession.zones.top3.made === 4 && X.data.shots.length === 0, 'trening zapisuje strefy i sumuje rzuty w osobnej kolekcji, nie w starych pomiarach');
+  ok(mapSession && mapSession.note === 'Po podaniu' && X.shotMapDraft().zones && !Object.keys(X.shotMapDraft().zones).length, 'notatka zachowana, formularz resetuje szkic po zapisie');
+  const mapFilter = X.shotMapFilter();
+  ok(mapFilter.zones.top3.made === 4 && mapFilter.zones.rim.att === 5, 'zapisany trening od razu trafia do statystyk mapy');
+  const mapCount = X.data.shotMapSessions.length;
+  X.shotMapEdit({ dataset: { id: mapSession.id } });
+  ok(X.shotMapDraft().editingId === mapSession.id && X.shotMapDraft().zones.top3.made === 4, 'zapisany trening otwiera się do edycji ze swoimi strefami');
+  X.state.shotMapDraft.zones.top3 = { made: 5, att: 10 };
+  getElement('shotMapDate').value = mapDate; getElement('shotMapDrill').value = 'Catch and Shoot 3'; getElement('shotMapNote').value = 'Po korekcie';
+  X.shotMapSaveSession();
+  const editedMapSession = X.data.shotMapSessions.find(item => item.id === mapSession.id);
+  ok(X.data.shotMapSessions.length === mapCount && editedMapSession.made === 7 && editedMapSession.note === 'Po korekcie', 'edycja aktualizuje istniejącą sesję, nie tworzy duplikatu');
+  X.shotMapDelete({ dataset: { id: mapSession.id } });
+  ok(!X.data.shotMapSessions.some(item => item.id === mapSession.id) && X.data.shotMapSessions.some(item => item.id === 'map-legacy'), 'usunięcie usuwa tylko wybraną sesję mapy');
 
   X.openDrillEditor();
   ok(getElement('sheetBox').innerHTML.includes('accept="video/*"') && getElement('sheetBox').innerHTML.includes('Opis / wskazówki'), 'formularz drilla ma opis, link i wybór filmu z telefonu');
