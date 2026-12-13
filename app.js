@@ -84,13 +84,14 @@ const byId = (arr, id) => (arr || []).find(x => x.id === id);
 
 function hasLegacyKoszData(obj) {
   const hasItems = key => Array.isArray(obj && obj[key]) && obj[key].length > 0;
+  const hasLegacyShots = Array.isArray(obj && obj.shots) && obj.shots.some(shot => !shot || shot.source !== 'shot-map');
   const drills = Array.isArray(obj && obj.drills) ? obj.drills : [];
   const hasUserDrills = drills.length > 0 && JSON.stringify(drills) !== JSON.stringify(OLD_DEFAULT_DRILLS)
     && drills.some(drill => !drill || !Array.isArray(drill.categoryIds));
   const skills = Array.isArray(obj && obj.skills) ? obj.skills.map(x => x && x.name).filter(Boolean) : [];
   const defaultSkills = skills.length === SKILLS.length && SKILLS.every((name, i) => skills[i] === name);
   const hallBlocks = Array.isArray(obj && obj.template) && obj.template.some(x => x && x.hallId);
-  return ['shots', 'hala', 'logs', 'prios', 'diag'].some(hasItems)
+  return hasLegacyShots || ['hala', 'logs', 'prios', 'diag'].some(hasItems)
     || hasUserDrills || (skills.length > 0 && !defaultSkills) || hallBlocks;
 }
 function clearLegacyKoszData(target) {
@@ -114,6 +115,16 @@ function clearLegacyKoszData(target) {
   return target;
 }
 function normalizeKoszData(target, source = target) {
+  target.shotMapSessions = Array.isArray(target.shotMapSessions) ? target.shotMapSessions.filter(item => item && typeof item === 'object') : [];
+  const knownMapSessionIds = new Set(target.shotMapSessions.map(item => item.id).filter(Boolean));
+  const legacyMapShots = Array.isArray(source && source.shots) ? source.shots.filter(item => item && item.source === 'shot-map' && item.zones && typeof item.zones === 'object') : [];
+  legacyMapShots.forEach(item => {
+    if (item.id && knownMapSessionIds.has(item.id)) return;
+    const migrated = { ...item, id: item.id || uid(), zones: JSON.parse(JSON.stringify(item.zones)) };
+    target.shotMapSessions.push(migrated);
+    if (item.id) knownMapSessionIds.add(item.id);
+  });
+  if (Array.isArray(target.shots)) target.shots = target.shots.filter(item => !item || item.source !== 'shot-map');
   target.drillCategories = Array.isArray(target.drillCategories) ? target.drillCategories : [];
   target.hallPlans = Array.isArray(target.hallPlans) ? target.hallPlans : [];
   target.trainingJournal = Array.isArray(target.trainingJournal) ? target.trainingJournal : [];
@@ -136,7 +147,7 @@ function normalizeKoszData(target, source = target) {
 
 // === DANE ===
 // data.template = bloki stałe · data.days[YYYY-MM-DD] = {min, goals, done, extra, ev, routine, diet, health, biz}
-// Kolekcje koszykówki: drillCategories, drills, hallPlans, trainingJournal, drillJournal.
+// Kolekcje koszykówki: drillCategories, drills, hallPlans, trainingJournal, drillJournal, shotMapSessions.
 // Starsze koszykarskie kolekcje są eksportowane przed jednorazowym wyczyszczeniem.
 function DEFAULTS() {
   return {
@@ -155,6 +166,7 @@ function DEFAULTS() {
     reminders: [],
     minimum: DEFAULT_MIN.map(label => ({ id: uid(), label })),
     shots: [],
+    shotMapSessions: [],
     drills: [],
     drillCategories: [],
     hallPlans: [],
@@ -1165,13 +1177,13 @@ function openBlock(s, k, id) {
 
 // === EKRAN: KOSZ ===
 function screenKosz() {
-  const sub = ['drille', 'hala', 'dziennik'].includes(state.sub.kosz) ? state.sub.kosz : 'drille';
+  const sub = ['drille', 'hala', 'dziennik', 'rzuty'].includes(state.sub.kosz) ? state.sub.kosz : 'drille';
   state.sub.kosz = sub;
-  const body = { drille: koszDrille, hala: koszHala, dziennik: koszDziennik }[sub]();
+  const body = { drille: koszDrille, hala: koszHala, dziennik: koszDziennik, rzuty: koszMapaRzutow }[sub]();
   return `<h1 style="margin:6px 0 4px">🏀 Kosz</h1>
-  <div class="sub">Biblioteka drillów, plany na konkretne dni i dziennik treningów.</div>
+  <div class="sub">Biblioteka drillów, plany, dziennik i mapa skuteczności rzutów.</div>
   ${koszMigrationCard()}
-  ${tabs('kosz', [['drille', 'Drille'], ['hala', 'Plan hali'], ['dziennik', 'Dziennik']])}
+  ${tabs('kosz', [['drille', 'Drille'], ['hala', 'Plan hali'], ['dziennik', 'Dziennik'], ['rzuty', 'Mapa rzutów']])}
   ${body}`;
 }
 // === RZUTY: statystyki i wykres dla wybranego dryla i okresu ===
@@ -1268,6 +1280,21 @@ function koszPomiary() {
 }
 // === RZUTY: główne kategorie (do wyboru przy pomiarze) + drille rzutowe z zakładki Drille ===
 const SHOT_CATS = ['Catch and Shoot 3', 'Catch and Shoot Midrange', 'Off the Dribble 3', 'Off the Dribble Midrange', 'Pull-up 3', 'Pull-up Midrange', 'Step-back 3', 'Fadeaway', 'Floater', 'Hook shot', 'Layup', 'Rzut wolny'];
+const SHOT_MAP_ZONES = [
+  { id: 'rim', label: 'Obręcz / restricted', short: 'Obręcz', x: 210, y: 72 },
+  { id: 'paint_left', label: 'Pomalowane – lewa', short: 'Paint L', x: 170, y: 128 },
+  { id: 'paint_right', label: 'Pomalowane – prawa', short: 'Paint P', x: 250, y: 128 },
+  { id: 'short_left', label: 'Krótki półdystans – lewa', short: 'Krótki L', x: 88, y: 124 },
+  { id: 'short_right', label: 'Krótki półdystans – prawa', short: 'Krótki P', x: 332, y: 124 },
+  { id: 'corner3_left', label: 'Róg za 3 – lewy', short: 'Róg 3 L', x: 58, y: 178 },
+  { id: 'corner3_right', label: 'Róg za 3 – prawy', short: 'Róg 3 P', x: 362, y: 178 },
+  { id: 'mid_left', label: 'Półdystans – lewa', short: 'Mid L', x: 96, y: 232 },
+  { id: 'mid_center', label: 'Półdystans – środek', short: 'Mid C', x: 210, y: 220 },
+  { id: 'mid_right', label: 'Półdystans – prawa', short: 'Mid P', x: 324, y: 232 },
+  { id: 'wing3_left', label: 'Skrzydło za 3 – lewe', short: 'Wing 3 L', x: 122, y: 294 },
+  { id: 'top3', label: 'Góra za 3', short: 'Top 3', x: 210, y: 334 },
+  { id: 'wing3_right', label: 'Skrzydło za 3 – prawe', short: 'Wing 3 P', x: 298, y: 294 }
+];
 function shotDrillOpts(cur) {
   const own = data.drills.filter(d => d.block === 'rzut').map(d => d.name).filter(n => !SHOT_CATS.includes(n));
   const grp = (label, list) => list.length ? `<optgroup label="${label}">${list.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>` : '';
@@ -1356,6 +1383,261 @@ function shotEdit(id) {
       <button class="full" data-act="sheetClose">Anuluj</button>
     </div>`);
 }
+function shotMapDraft() {
+  if (!state.shotMapDraft || typeof state.shotMapDraft !== 'object') {
+    state.shotMapDraft = { date: todayISO(), drill: '', zones: {}, zoneInputs: {}, selectedZone: '', note: '', editingId: '' };
+  }
+  const draft = state.shotMapDraft;
+  draft.date = String(draft.date || todayISO());
+  draft.drill = String(draft.drill || '');
+  draft.zones = draft.zones && typeof draft.zones === 'object' && !Array.isArray(draft.zones) ? draft.zones : {};
+  draft.zoneInputs = draft.zoneInputs && typeof draft.zoneInputs === 'object' && !Array.isArray(draft.zoneInputs) ? draft.zoneInputs : {};
+  return draft;
+}
+function captureShotMapMeta() {
+  const draft = shotMapDraft();
+  const date = document.getElementById('shotMapDate');
+  const drill = document.getElementById('shotMapDrill');
+  const note = document.getElementById('shotMapNote');
+  if (date) draft.date = date.value || '';
+  if (drill) draft.drill = drill.value.trim();
+  if (note) draft.note = note.value.trim();
+  return draft;
+}
+function shotMapFilter() {
+  const p = shotP(), draft = shotMapDraft(), end = todayISO();
+  const len = { tyd: 7, mies: 30, rok: 365 }[p.mode] || (Math.max(1, Math.min(730, parseInt(p.n, 10) || 1)) * ({ dni: 1, tyg: 7, mies: 30 }[p.unit] || 1));
+  const from = p.mode === 'all' ? '0000-00-00' : addDays(end, -(len - 1));
+  const drill = draft.drill.trim();
+  const shots = (Array.isArray(data.shotMapSessions) ? data.shotMapSessions : []).filter(x => x && Number(x.att) > 0 && x.date >= from && x.date <= end && (!drill || x.drill === drill))
+    .sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')) || (a.ts || 0) - (b.ts || 0));
+  const zones = Object.fromEntries(SHOT_MAP_ZONES.map(zone => [zone.id, { made: 0, att: 0 }]));
+  let mappedSessions = 0;
+  for (const shot of shots) {
+    if (!shot.zones || typeof shot.zones !== 'object') continue;
+    let hasZone = false;
+    for (const zone of SHOT_MAP_ZONES) {
+      const value = shot.zones[zone.id];
+      if (!value || typeof value !== 'object') continue;
+      const att = Math.max(0, Math.floor(Number(value.att) || 0));
+      const made = Math.max(0, Math.min(att, Math.floor(Number(value.made) || 0)));
+      if (!att) continue;
+      zones[zone.id].made += made;
+      zones[zone.id].att += att;
+      hasZone = true;
+    }
+    if (hasZone) mappedSessions++;
+  }
+  const made = shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.made) || 0), 0);
+  const att = shots.reduce((sum, shot) => sum + Math.max(0, Number(shot.att) || 0), 0);
+  const mappedMade = Object.values(zones).reduce((sum, zone) => sum + zone.made, 0);
+  const mappedAtt = Object.values(zones).reduce((sum, zone) => sum + zone.att, 0);
+  return { p, drill, from, end, shots, zones, made, att, mappedMade, mappedAtt, mappedSessions };
+}
+function shotMapPercent(made, att) { return att > 0 ? `${(made / att * 100).toFixed(1)}%` : '—'; }
+function shotMapHeatColor(made, att) {
+  if (!(att > 0)) return '#e2e8f0';
+  const ratio = Math.max(0, Math.min(1, made / att));
+  const low = [239, 68, 68], mid = [250, 204, 21], high = [34, 197, 94];
+  const from = ratio < .5 ? low : mid, to = ratio < .5 ? mid : high, t = ratio < .5 ? ratio * 2 : (ratio - .5) * 2;
+  return '#' + from.map((channel, i) => Math.round(channel + (to[i] - channel) * t).toString(16).padStart(2, '0')).join('');
+}
+function shotMapSvg(filter, draft) {
+  const zones = SHOT_MAP_ZONES.map(zone => {
+    const historic = filter.zones[zone.id] || { made: 0, att: 0 };
+    const current = draft.zones[zone.id];
+    const display = current ? `${current.made}/${current.att}` : (historic.att ? `${historic.made}/${historic.att}` : '—');
+    const value = current || historic;
+    const pct = value.att ? shotMapPercent(value.made, value.att) : (current ? '0.0%' : 'brak danych');
+    const colorSource = historic.att ? historic : (current || historic);
+    const selected = draft.selectedZone === zone.id;
+    const title = `${zone.label}: ${historic.att ? `${historic.made}/${historic.att}, ${shotMapPercent(historic.made, historic.att)} w wybranym okresie` : 'brak zapisanych rzutów w wybranym okresie'}${current ? `; bieżący wpis ${current.made}/${current.att}` : ''}`;
+    return `<g class="shot-map-zone${selected ? ' selected' : ''}" role="button" tabindex="0" data-act="shotMapZonePick" data-zone="${zone.id}" aria-label="${esc(title)}">
+      <title>${esc(title)}</title><rect x="${zone.x - 40}" y="${zone.y - 27}" width="80" height="54" rx="9" fill="${shotMapHeatColor(colorSource.made, colorSource.att)}"/>
+      <text class="shot-map-zone-title" x="${zone.x}" y="${zone.y - 9}" text-anchor="middle">${esc(zone.short)}</text>
+      <text class="shot-map-zone-count" x="${zone.x}" y="${zone.y + 5}" text-anchor="middle">${display}${current ? ' · wpis' : ''}</text>
+      <text class="shot-map-zone-pct" x="${zone.x}" y="${zone.y + 18}" text-anchor="middle">${pct}</text>
+    </g>`;
+  }).join('');
+  return `<div class="shot-map-court-wrap"><svg class="shot-map-court" viewBox="0 0 420 400" role="group" aria-label="Klikalna mapa stref rzutowych">
+    <defs><linearGradient id="shotMapWood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3df91"/><stop offset=".55" stop-color="#dfc363"/><stop offset="1" stop-color="#f0d982"/></linearGradient>
+      <pattern id="shotMapGrain" width="56" height="42" patternUnits="userSpaceOnUse"><path d="M0 0H56M0 41H56M18 0V41M44 0V41" fill="none" stroke="#ad9147" stroke-opacity=".16" stroke-width="1"/></pattern></defs>
+    <rect x="18" y="14" width="384" height="372" rx="5" fill="url(#shotMapWood)" stroke="#fff7d5" stroke-width="5"/>
+    <rect x="22" y="18" width="376" height="364" fill="url(#shotMapGrain)"/>
+    <g class="shot-map-lines" fill="none" stroke="#554323" stroke-width="2.2">
+      <rect x="22" y="18" width="376" height="364"/>
+      <path d="M38 174V18M382 174V18M38 174Q210 354 382 174"/>
+      <rect x="155" y="18" width="110" height="145"/>
+      <circle cx="210" cy="163" r="54"/>
+      <path d="M176 60Q210 102 244 60"/>
+      <line x1="185" y1="34" x2="235" y2="34" stroke-width="4"/>
+      <circle cx="210" cy="53" r="12" stroke="#c94831" stroke-width="3"/>
+      <path d="M162 382A48 48 0 0 1 258 382"/>
+    </g>
+    ${zones}
+  </svg></div>`;
+}
+function shotMapPeriodControls(p) {
+  const modes = `<div class="pills shot-map-periods">${SHOT_MODES.map(([value, label]) => `<button class="${p.mode === value ? 'pri' : ''}" data-act="shotMode" data-v="${value}">${label}</button>`).join('')}</div>`;
+  const custom = p.mode !== 'wl' ? '' : `<div class="grid2" style="margin-top:8px"><div><label>Zakres — ile</label><input type="number" min="1" max="730" value="${p.n}" data-chg="shotP" data-f="n"></div>
+    <div><label>Jednostka</label><select data-chg="shotP" data-f="unit">${[['dni', 'dni'], ['tyg', 'tygodnie'], ['mies', 'miesiące']].map(([value, label]) => `<option value="${value}" ${p.unit === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div></div>`;
+  return modes + custom;
+}
+function shotMapZoneEditor(draft) {
+  const zone = SHOT_MAP_ZONES.find(item => item.id === draft.selectedZone);
+  if (!zone) return '<div class="hint shot-map-pick-hint">Stuknij jedną ze stref na boisku, wpisz w niej trafione i oddane rzuty, a potem wybierz kolejne miejsce.</div>';
+  const value = draft.zoneInputs[zone.id] || draft.zones[zone.id] || { made: '', att: '' };
+  const exists = !!draft.zones[zone.id];
+  return `<div class="shot-map-zone-editor" id="shotMapZoneEditor">
+    <div><b>Wybrana strefa: ${esc(zone.label)}</b><div class="mut">Wpisz łączne liczby dla tej strefy w tym treningu.</div></div>
+    <div class="grid2"><div><label>Trafione</label><input name="zoneMade" data-chg="shotMapZoneInput" type="number" min="0" step="1" inputmode="numeric" value="${esc(value.made)}"></div>
+      <div><label>Oddane</label><input name="zoneAtt" data-chg="shotMapZoneInput" type="number" min="1" step="1" inputmode="numeric" value="${esc(value.att)}"></div></div>
+    <div class="row keep shot-map-zone-actions"><button class="pri grow" data-act="shotMapZoneSave">Zapisz strefę</button>
+      ${exists ? '<button class="danger grow" data-act="shotMapZoneRemove">Usuń strefę z treningu</button>' : ''}</div>
+  </div>`;
+}
+function shotMapZoneRows(filter) {
+  return SHOT_MAP_ZONES.map(zone => {
+    const value = filter.zones[zone.id] || { made: 0, att: 0 };
+    const percent = value.att ? value.made / value.att * 100 : 0;
+    return `<div class="shot-map-stat-row"><div class="row keep"><b>${esc(zone.label)}</b><span>${value.att ? `${value.made}/${value.att} · ${shotMapPercent(value.made, value.att)}` : '—'}</span></div>
+      <div class="shot-map-progress"><i style="width:${Math.max(0, Math.min(100, percent))}%;background:${shotMapHeatColor(value.made, value.att)}"></i></div></div>`;
+  }).join('');
+}
+function shotMapRecordTotals(record) {
+  const entries = SHOT_MAP_ZONES.map(zone => record && record.zones && record.zones[zone.id]).filter(Boolean);
+  return entries.reduce((sum, value) => ({ made: sum.made + Math.max(0, Number(value.made) || 0), att: sum.att + Math.max(0, Number(value.att) || 0) }), { made: 0, att: 0 });
+}
+function shotMapRecent() {
+  const recent = (Array.isArray(data.shotMapSessions) ? data.shotMapSessions : []).filter(record => record && record.zones && Object.keys(record.zones).some(id => SHOT_MAP_ZONES.some(zone => zone.id === id)))
+    .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.ts || 0) - (a.ts || 0)).slice(0, 8);
+  return `<div class="sec"><h2>Ostatnie treningi rzutowe</h2><small>${recent.length} z ostatnich wpisów</small></div>
+    <div class="card">${recent.length ? recent.map(record => {
+      const total = shotMapRecordTotals(record), zoneCount = Object.keys(record.zones || {}).filter(id => SHOT_MAP_ZONES.some(zone => zone.id === id)).length;
+      return `<div class="shot-map-session-row"><div class="grow"><b>${esc(record.drill || 'Trening rzutowy')}</b><div class="mut">${esc(record.date || '')} · ${total.made}/${total.att} · ${shotMapPercent(total.made, total.att)} · ${zoneCount} stref</div>${record.note ? `<div class="mut">${esc(record.note)}</div>` : ''}</div>
+        <button data-act="shotMapEdit" data-id="${esc(record.id)}" aria-label="edytuj trening rzutowy">✎</button><button class="danger" data-act="shotMapDelete" data-id="${esc(record.id)}" aria-label="usuń trening rzutowy">Usuń</button></div>`;
+    }).join('') : '<div class="hint">Nie ma jeszcze treningów z mapą. Dodaj pierwszy pomiar na boisku.</div>'}</div>`;
+}
+function koszMapaRzutow() {
+  const draft = shotMapDraft(), filter = shotMapFilter();
+  const knownDrills = [...new Set([
+    ...SHOT_CATS,
+    ...(Array.isArray(data.drills) ? data.drills.map(item => item && item.name).filter(Boolean) : []),
+    ...(Array.isArray(data.shotMapSessions) ? data.shotMapSessions.map(item => item && item.drill).filter(Boolean) : []),
+    ...(Array.isArray(data.shots) ? data.shots.map(item => item && item.drill).filter(Boolean) : [])
+  ])].sort((a, b) => a.localeCompare(b, 'pl'));
+  const zonesInDraft = Object.keys(draft.zones).filter(id => SHOT_MAP_ZONES.some(zone => zone.id === id)).length;
+  const draftTotal = shotMapRecordTotals({ zones: draft.zones });
+  const cells = (label, value) => `<div><div class="big" style="font-size:19px">${value}</div><div class="mut" style="font-size:12px">${label}</div></div>`;
+  const editLabel = draft.editingId ? 'Edytuj trening rzutowy' : 'Nowy trening rzutowy';
+  return `<div class="sec"><h2>🎯 Mapa skuteczności</h2><small>13 stref · wybierasz miejsce i wpisujesz trafione / oddane</small></div>
+  <div class="card shot-map-card">
+    <div class="sec" style="margin-top:0"><h2>${editLabel}</h2><small>Wyniki zapisują się w Koszu i synchronizują jak pozostałe dane.</small></div>
+    <div class="grid2 shot-map-meta">
+      <div><label>Data treningu</label><input id="shotMapDate" type="date" data-chg="shotMapMeta" data-f="date" value="${esc(draft.date)}"></div>
+      <div><label>Trening / drill <span class="mut">(puste = wszystkie w statystykach)</span></label>
+        <input id="shotMapDrill" list="shotMapDrillList" data-chg="shotMapMeta" data-f="drill" value="${esc(draft.drill)}" placeholder="np. Catch and Shoot 3">
+        <datalist id="shotMapDrillList">${knownDrills.map(name => `<option value="${esc(name)}">`).join('')}</datalist></div>
+    </div>
+    <button class="soft" data-act="shotMapRefresh" style="margin-top:8px">Pokaż mapę dla wybranego drill’a</button>
+    <div class="shot-map-period-label"><b>Okres statystyk</b><span class="mut">${filter.drill ? `Drill: ${esc(filter.drill)}` : 'Wszystkie drille'} · ${fmtDate(filter.from === '0000-00-00' ? (filter.shots[0] ? filter.shots[0].date : filter.end) : filter.from)} – ${fmtDate(filter.end)}</span></div>
+    ${shotMapPeriodControls(filter.p)}
+    <div class="stats shot-map-summary">
+      ${cells('trafione', filter.made)}${cells('oddane', filter.att)}${cells('skuteczność', shotMapPercent(filter.made, filter.att))}${cells('rzuty opisane strefą', `${filter.mappedMade}/${filter.mappedAtt}`)}
+    </div>
+    ${shotMapSvg(filter, draft)}
+    <div class="shot-map-legend"><span><i class="shot-legend-swatch" style="background:#e2e8f0"></i>brak wpisu</span><span><i class="shot-legend-swatch" style="background:#ef4444"></i>niższa skuteczność</span><span><i class="shot-legend-swatch" style="background:#22c55e"></i>wyższa skuteczność</span></div>
+    <div class="hint shot-map-help">Kliknij strefę na boisku. Wynik w ramce oznacza dane z treningu, który właśnie układasz; kolor mapy pokazuje dotychczasową skuteczność w wybranym okresie. Zapisz strefę i przejdź do kolejnej.</div>
+    ${shotMapZoneEditor(draft)}
+    <label>Notatka do treningu (opcjonalnie)</label><input id="shotMapNote" value="${esc(draft.note || '')}" placeholder="np. po podaniu, zmęczenie, cel sesji">
+    <div class="stats shot-map-draft-summary">${cells('wpisane strefy', zonesInDraft)}${cells('trafione w szkicu', draftTotal.made)}${cells('oddane w szkicu', draftTotal.att)}${cells('skuteczność szkicu', shotMapPercent(draftTotal.made, draftTotal.att))}</div>
+    <div class="row keep shot-map-session-actions"><button class="pri grow" data-act="shotMapSave" ${zonesInDraft ? '' : 'disabled'}>${draft.editingId ? 'Zapisz zmiany treningu' : 'Zapisz trening rzutowy'}</button>
+      <button class="grow" data-act="shotMapReset">${draft.editingId ? 'Anuluj edycję' : 'Wyczyść szkic'}</button></div>
+    ${filter.att > filter.mappedAtt ? '<div class="hint">Część pomiarów w tym okresie nie ma jeszcze przypisanych stref; wlicza się do sumy, ale nie jest kolorowana na mapie.</div>' : ''}
+  </div>
+  <details class="card shot-map-zone-details"><summary>Szczegółowe statystyki każdej strefy</summary><div class="shot-map-zone-list">${shotMapZoneRows(filter)}</div></details>
+  ${shotMapRecent()}`;
+}
+function shotMapPickZone(el) {
+  captureShotMapMeta();
+  if (!SHOT_MAP_ZONES.some(zone => zone.id === el.dataset.zone)) return;
+  if (!shotMapCommitCurrentZone()) return;
+  shotMapDraft().selectedZone = el.dataset.zone;
+  render();
+}
+function shotMapCommitCurrentZone(requireValues = false) {
+  const draft = shotMapDraft(), zoneId = draft.selectedZone;
+  if (!zoneId) return true;
+  const root = document.getElementById('shotMapZoneEditor');
+  if (!root) return true;
+  const madeEl = root.querySelector('[name="zoneMade"]'), attEl = root.querySelector('[name="zoneAtt"]');
+  if (!madeEl || !attEl) return true;
+  const madeText = String(madeEl.value || '').trim(), attText = String(attEl.value || '').trim();
+  if (!madeText && !attText) {
+    if (draft.zones[zoneId]) return true;
+    if (requireValues) { alert('Wpisz trafione i oddane rzuty dla tej strefy.'); return false; }
+    return true;
+  }
+  if (!/^\d+$/.test(madeText) || !/^\d+$/.test(attText)) { alert('Wpisz całkowite liczby trafionych i oddanych rzutów.'); return false; }
+  const made = Number(madeText), att = Number(attText);
+  if (!(att > 0) || made > att) { alert('Oddane musi być większe od zera, a trafione nie może być większe od oddanych.'); return false; }
+  draft.zones[zoneId] = { made, att };
+  delete draft.zoneInputs[zoneId];
+  return true;
+}
+function shotMapSaveZone() {
+  if (!shotMapCommitCurrentZone(true)) return;
+  const draft = shotMapDraft();
+  if (!draft.selectedZone) return;
+  render();
+}
+function shotMapRemoveZone() {
+  const draft = shotMapDraft();
+  if (!draft.selectedZone) return;
+  delete draft.zones[draft.selectedZone];
+  delete draft.zoneInputs[draft.selectedZone];
+  render();
+}
+function shotMapSaveSession() {
+  const draft = captureShotMapMeta();
+  if (!shotMapCommitCurrentZone()) return;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(draft.date)) return alert('Wybierz poprawną datę treningu.');
+  if (!draft.drill.trim()) return alert('Wpisz lub wybierz nazwę treningu / drilla.');
+  const zonesInDraft = Object.keys(draft.zones).filter(id => SHOT_MAP_ZONES.some(zone => zone.id === id));
+  if (!zonesInDraft.length) return alert('Dodaj wyniki przynajmniej w jednej strefie mapy.');
+  const total = shotMapRecordTotals({ zones: draft.zones });
+  const old = draft.editingId ? byId(data.shotMapSessions, draft.editingId) : null;
+  if (draft.editingId && !old) return alert('Nie znaleziono treningu do edycji.');
+  const record = { id: old ? old.id : uid(), ts: Date.now(), date: draft.date, drill: draft.drill.trim(), made: total.made, att: total.att,
+    zones: JSON.parse(JSON.stringify(draft.zones)), cat: old && old.cat ? old.cat : {}, cue: old && old.cue ? old.cue : '', note: String(draft.note || '').trim(), source: 'shot-map' };
+  if (old) Object.assign(old, record); else data.shotMapSessions.push(record);
+  state.chartDrill = record.drill;
+  state.shotMapDraft = { date: todayISO(), drill: record.drill, zones: {}, zoneInputs: {}, selectedZone: '', note: '', editingId: '' };
+  save(); render();
+}
+function shotMapReset() {
+  const draft = shotMapDraft();
+  if ((draft.editingId || Object.keys(draft.zones).length || Object.keys(draft.zoneInputs).length) && !confirm('Odrzucić bieżący szkic mapy rzutów? Zapisane wcześniej treningi pozostaną bez zmian.')) return;
+  state.shotMapDraft = { date: todayISO(), drill: '', zones: {}, zoneInputs: {}, selectedZone: '', note: '', editingId: '' };
+  render();
+}
+function shotMapEdit(el) {
+  const record = byId(data.shotMapSessions, el.dataset.id);
+  if (!record || !record.zones) return;
+  const current = shotMapDraft();
+  if ((current.editingId || Object.keys(current.zones).length || Object.keys(current.zoneInputs).length) && !confirm('Porzucić bieżący szkic i otworzyć zapisany trening?')) return;
+  state.shotMapDraft = { editingId: record.id, date: record.date || todayISO(), drill: record.drill || '', zones: JSON.parse(JSON.stringify(record.zones)), zoneInputs: {}, selectedZone: '', note: record.note || '' };
+  state.sub.kosz = 'rzuty';
+  render();
+}
+function shotMapDelete(el) {
+  const record = byId(data.shotMapSessions, el.dataset.id);
+  if (!record || !confirm(`Usunąć trening rzutowy „${record.drill || ''}” z ${record.date || ''}?`)) return;
+  data.shotMapSessions = data.shotMapSessions.filter(item => item.id !== record.id);
+  if (shotMapDraft().editingId === record.id) state.shotMapDraft = null;
+  save(); render();
+}
+
 function koszLegacyDrille() {
   const bl = state.drillBlock || '';
   return `<div class="row" style="margin-bottom:8px"><select data-chg="drillBlock">
@@ -1475,7 +1757,7 @@ function koszMigrationCard() {
   const exported = !!data.koszMigrationExportedAt;
   return `<div class="card kosz-migration">
     <b>Jednorazowa zmiana Kosza</b>
-    <div class="hint">W starej wersji znaleziono pomiary, drille, plan hali lub dziennik. Najpierw pobierz pełną kopię JSON. Dopiero potem możesz usunąć stare wpisy; nowe kategorie, plany i dziennik są od nich oddzielone. Plik backupu zawiera też pozostałe dane Life OS — przechowuj go prywatnie.</div>
+    <div class="hint">W starej wersji znaleziono pomiary, drille, plan hali lub dziennik. Najpierw pobierz pełną kopię JSON. Dopiero potem możesz usunąć stare wpisy; nowe kategorie, plany, dziennik i mapa rzutów są od nich oddzielone. Plik backupu zawiera też pozostałe dane Life OS — przechowuj go prywatnie.</div>
     <div class="row keep" style="gap:8px;flex-wrap:wrap">
       <button class="pri" data-act="koszLegacyExport">${exported ? 'Pobierz kopię ponownie' : '1. Pobierz kopię JSON'}</button>
       <button class="danger" data-act="koszLegacyClear" ${exported ? '' : 'disabled'}>2. Wyczyść stare sekcje</button>
@@ -1493,7 +1775,7 @@ function koszLegacyExport() {
 function koszLegacyClear() {
   if (!data.koszMigrationPending) return;
   if (!data.koszMigrationExportedAt) return alert('Najpierw pobierz kopię JSON.');
-  if (!confirm('Usunąć stare Pomiary, Drille, Plan hali, Dziennik, Priorytety i Diagnozę?\n\nNowe kategorie drillów, nowe plany na daty i nowy dziennik zostaną zachowane.')) return;
+  if (!confirm('Usunąć stare Pomiary, Drille, Plan hali, Dziennik, Priorytety i Diagnozę?\n\nNowe kategorie drillów, plany na daty, dziennik i mapa rzutów zostaną zachowane.')) return;
   bkMake('przed wyczyszczeniem starego Kosza');
   clearLegacyKoszData(data);
   state.drillCategoryId = '';
@@ -4011,7 +4293,7 @@ function themeSection() {
 // === EKRAN – ROUTING I RENDER ===
 const state = {
   screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()), motivationReturnScreen: null,
-  chartDrill: null, foodQ: '', foodFilter: 'all', drillBlock: '', drillCategoryId: '', dop: null, wk: null, exName: null, physM: 'vert', month: null,
+  chartDrill: null, shotMapDraft: null, foodQ: '', foodFilter: 'all', drillBlock: '', drillCategoryId: '', dop: null, wk: null, exName: null, physM: 'vert', month: null,
   activeDrillDetailId: null,
   sub: { kosz: 'drille', cialo: 'trening', dieta: 'dzis', biznes: 'dzis', przeglad: 'tydzien' }
 };
@@ -4461,6 +4743,14 @@ const ACT = {
     data.shots = data.shots.filter(p => p.id !== el.dataset.id);
     save(); closeSheet(); render();
   },
+  shotMapZonePick: el => shotMapPickZone(el),
+  shotMapRefresh: () => { captureShotMapMeta(); render(); },
+  shotMapZoneSave: () => shotMapSaveZone(),
+  shotMapZoneRemove: () => shotMapRemoveZone(),
+  shotMapSave: () => shotMapSaveSession(),
+  shotMapReset: () => shotMapReset(),
+  shotMapEdit: el => shotMapEdit(el),
+  shotMapDelete: el => shotMapDelete(el),
 
   diagNew: () => openDiag(),
   diagSave: () => diagSave(),
@@ -4570,6 +4860,13 @@ const CHG = {
     render();
   },
   shotP: (el) => { const p = shotP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
+  shotMapMeta: el => { const draft = shotMapDraft(); draft[el.dataset.f] = el.value; },
+  shotMapZoneInput: el => {
+    const draft = shotMapDraft(), zoneId = draft.selectedZone;
+    if (!zoneId) return;
+    draft.zoneInputs[zoneId] = draft.zoneInputs[zoneId] || {};
+    draft.zoneInputs[zoneId][el.name === 'zoneMade' ? 'made' : 'att'] = el.value;
+  },
   shotY: (el) => { shotP().y = el.value; render(); },
   statP: (el) => { const p = statP(); if (el.dataset.f === 'n') p.n = Math.max(1, parseInt(el.value, 10) || 1); else p.unit = el.value; render(); },
   min: el => { day(state.date).min[el.dataset.id] = el.checked; save(); render(); },
@@ -4749,9 +5046,9 @@ function download(name, text, type) {
 }
 function exportCSV() {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const head = 'data,dryl,trafione,oddane,procent,front_rim,back_rim,swish,non_swish,airball,cue,uwaga';
+  const head = 'data,dryl,trafione,oddane,procent,front_rim,back_rim,swish,non_swish,airball,cue,uwaga,strefy_json';
   const rows = [...data.shots].sort((a, b) => a.date.localeCompare(b.date)).map(p =>
-    [p.date, p.drill, p.made, p.att, pct(p), (p.cat || {}).front || 0, (p.cat || {}).back || 0, (p.cat || {}).swish || 0, (p.cat || {}).nonswish || 0, (p.cat || {}).airball || 0, p.cue, p.note].map(q).join(','));
+    [p.date, p.drill, p.made, p.att, pct(p), (p.cat || {}).front || 0, (p.cat || {}).back || 0, (p.cat || {}).swish || 0, (p.cat || {}).nonswish || 0, (p.cat || {}).airball || 0, p.cue, p.note, JSON.stringify(p.zones || {})].map(q).join(','));
   download(`life-os-pomiary-${todayISO()}.csv`, '\uFEFF' + [head, ...rows].join('\n'), 'text/csv');
 }
 function importFile(el) {
@@ -4813,6 +5110,11 @@ document.addEventListener('keydown', e => {
   if (e.target && e.target.id === 'aiUserMessage' && e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();
     aiSendFromComposer();
+  }
+  const zone = e.target && e.target.closest ? e.target.closest('[data-act="shotMapZonePick"]') : null;
+  if (zone && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    shotMapPickZone(zone);
   }
 });
 

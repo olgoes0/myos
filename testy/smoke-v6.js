@@ -12,7 +12,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,render,day,todayISO,dietaDzis,koszPomiary,koszDrille,koszHala,koszDziennik,screenKosz,cialoTrening,streaks,THEMES,parseEx,shotFields,readShot,extraTotals,dayItems,fluidMl,dayMeals,weekSummary,dayComplete,areaSelect,areaLabel,isSchoolArea,isTrainingArea,screenDzis};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,render,day,todayISO,dietaDzis,koszPomiary,koszDrille,koszHala,koszDziennik,koszMapaRzutow,screenKosz,cialoTrening,streaks,THEMES,parseEx,shotFields,readShot,shotMapDraft,shotMapFilter,shotMapSvg,shotMapRecordTotals,shotMapHeatColor,shotMapPercent,shotMapSaveSession,extraTotals,dayItems,fluidMl,dayMeals,weekSummary,dayComplete,areaSelect,areaLabel,isSchoolArea,isTrainingArea,screenDzis};', ctx);
 const X = ctx.X;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -22,7 +22,7 @@ run('ekrany renderują się bez błędu', () => {
   for (const sc of ['dzis', 'tydzien', 'przypomnienia', 'asystent', 'kosz', 'cialo', 'dieta', 'biznes', 'kompas', 'przeglad', 'ustaw', 'motywacja']) {
     X.state.screen = sc; X.render();
   }
-  for (const sub of ['drille', 'hala', 'dziennik']) { X.state.screen = 'kosz'; X.state.sub.kosz = sub; X.render(); }
+  for (const sub of ['drille', 'hala', 'dziennik', 'rzuty']) { X.state.screen = 'kosz'; X.state.sub.kosz = sub; X.render(); }
   for (const sub of ['dzis', 'kalk', 'baza', 'waga']) { X.state.screen = 'dieta'; X.state.sub.dieta = sub; X.render(); }
   for (const sub of ['trening', 'rutyna']) { X.state.screen = 'cialo'; X.state.sub.cialo = sub; X.render(); }
 });
@@ -43,11 +43,11 @@ run('rzuty: cztery liczniki zamiast checkboxów', () => {
   ok(f.includes('Wskazówka') || f.includes('Cue (wskazówka)'), '  cue opisane po ludzku');
 });
 
-run('Kosz: tylko nowe Drille, Plan hali i Dziennik', () => {
+run('Kosz: Drille, Plan, Dziennik i Mapa rzutów', () => {
   X.state.screen = 'kosz'; X.state.sub.kosz = 'drille'; X.render();
   const html = getEl('app').innerHTML;
   ok(html.includes('Wybierz kategorię') && html.includes('Kategorie'), '  biblioteka drillów i zarządzanie kategoriami');
-  ok(html.includes('Plan hali') && html.includes('Dziennik'), '  plan na daty i dziennik są zakładkami');
+  ok(html.includes('Plan hali') && html.includes('Dziennik') && html.includes('Mapa rzutów'), '  plan, dziennik i mapa są zakładkami');
   ok(!html.includes('Priorytety') && !html.includes('Diagnoza') && !html.includes('Pomiary'), '  stare sekcje Kosza nie są pokazywane');
 });
 
@@ -145,6 +145,31 @@ run('rzuty: statystyki i wykres dla drilla i okresu', () => {
   ok(f.includes('>Drill<') && !f.includes('>Dryl<'), '  etykieta „Drill”');
   ok(f.includes('Catch and Shoot Midrange') && f.includes('wybierz kategorię'), '  lista głównych kategorii');
   ok(f.includes('placeholder="albo wpisz własny drill"'), '  pole na własny drill');
+});
+
+run('Kosz: klikalna mapa skuteczności i agregacja statystyk stref', () => {
+  const y = X.todayISO();
+  X.data.shots = [{ id: 'legacy-shot', ts: 0, date: y, drill: 'Catch and Shoot 3', made: 10, att: 10 }];
+  X.data.shotMapSessions = [
+    { id: 'map-1', ts: 1, date: y, drill: 'Catch and Shoot 3', made: 6, att: 15, zones: { top3: { made: 4, att: 10 }, rim: { made: 2, att: 5 } } },
+    { id: 'map-2', ts: 2, date: y, drill: 'Layup', made: 8, att: 10, zones: { rim: { made: 8, att: 10 } } }
+  ];
+  X.state.shotMapDraft = { date: y, drill: 'Catch and Shoot 3', zones: { top3: { made: 2, att: 4 } }, zoneInputs: {}, selectedZone: 'top3', note: '', editingId: '' };
+  vm.runInContext("shotP().mode = 'all';", ctx);
+  let stats = X.shotMapFilter();
+  ok(stats.shots.length === 1 && stats.made === 6 && stats.att === 15, '  filtr drill/okres ogranicza statystyki całej sesji');
+  ok(stats.zones.top3.made === 4 && stats.zones.top3.att === 10 && stats.zones.rim.made === 2, '  sumuje osobno trafione i oddane dla każdej strefy');
+  const svg = X.shotMapSvg(stats, X.shotMapDraft());
+  ok(svg.includes('data-act="shotMapZonePick"') && svg.includes('data-zone="top3"') && svg.includes('2/4 · wpis'), '  strefy na boisku są klikalne i pokazują szkic treningu');
+  const html = X.koszMapaRzutow();
+  ok(html.includes('Data treningu') && html.includes('Trening / drill') && html.includes('Zapisz trening rzutowy') && html.includes('Szczegółowe statystyki każdej strefy'), '  ekran zawiera formularz, heatmapę i tabelę stref');
+  const total = X.shotMapRecordTotals({ zones: X.shotMapDraft().zones });
+  ok(total.made === 2 && total.att === 4 && X.shotMapPercent(4, 10) === '40.0%', '  liczy sumę szkicu i procent strefy');
+  X.shotMapDraft().drill = '';
+  stats = X.shotMapFilter();
+  ok(stats.shots.length === 2 && stats.att === 25 && stats.zones.rim.att === 15, '  puste pole drill pokazuje sumę wszystkich drillów');
+  X.state.screen = 'kosz'; X.state.sub.kosz = 'rzuty'; X.render();
+  ok(getEl('app').innerHTML.includes('Mapa rzutów') && getEl('app').innerHTML.includes('shot-map-court'), '  nowa zakładka jest dostępna w Koszu');
 });
 
 run('kategorie bloków: własne stałe i tymczasowe, stare wpisy zachowane', () => {
