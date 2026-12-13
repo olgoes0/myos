@@ -427,13 +427,23 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
 @media(hover:hover){.dlink:hover .ico{transform:perspective(150px) rotateX(8deg) rotateY(-7deg) translateY(-3px);filter:saturate(1.08)}#mainNav button:not(.on):hover .nav-icon{transform:translateY(-2px) rotateX(7deg)}}
 
 /* Kosz: mapa skuteczności rzutów. */
-.shot-map-card{overflow:hidden}
-.shot-map-period-label{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0 5px}
-.shot-map-periods{margin:0 0 8px}
-.shot-map-periods button{min-height:38px;padding:7px 12px}
-.shot-map-summary,.shot-map-draft-summary{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+main.shot-map-view{max-width:none}
+.shot-map-overview{margin-top:18px}
+.shot-map-card{overflow:hidden;padding:clamp(14px,1.5vw,28px)}
+.shot-map-workspace{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:clamp(14px,1.8vw,28px)}
+.shot-map-control-panel,.shot-map-court-panel,.shot-map-entry-panel,.shot-map-record-panel{min-width:0}
+.shot-map-control-heading{display:block;margin:0 0 6px}
+.shot-map-control-heading small{display:block;margin-top:3px;color:var(--mut);font-size:12px}
+.shot-map-meta{grid-template-columns:1fr;gap:0}
+.shot-map-meta label{margin-top:10px}
+.shot-map-refresh{width:100%;min-height:42px;margin-top:10px}
+.shot-map-period-label{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:2px;margin:14px 0 7px}
+.shot-map-period-label span{font-size:12px;overflow-wrap:anywhere}
+.shot-map-periods{gap:6px;margin:0 0 8px}
+.shot-map-periods button{min-height:36px;padding:6px 10px;font-size:13px}
+.shot-map-summary,.shot-map-draft-summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0}
 .shot-map-summary>div,.shot-map-draft-summary>div{min-width:0;text-align:center;padding:7px 4px;border:1px solid var(--line);border-radius:12px;background:var(--card2)}
-.shot-map-court-wrap{width:100%;max-width:800px;margin:8px auto 0}
+.shot-map-court-wrap{width:100%;max-width:1280px;margin:0 auto}
 .shot-map-court{display:block;width:100%;height:auto;border-radius:15px;overflow:hidden;box-shadow:0 12px 26px -18px var(--shadow);touch-action:manipulation}
 .shot-map-lines{stroke:#554323;stroke-opacity:.9}
 .shot-map-zone{cursor:pointer;outline:none}
@@ -441,15 +451,16 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
 .shot-map-zone:hover rect,.shot-map-zone:focus rect{stroke:var(--acc);stroke-width:2.8;filter:brightness(1.04)}
 .shot-map-zone.selected rect{stroke:var(--acc);stroke-width:2.8;filter:drop-shadow(0 2px 3px rgba(0,0,0,.32))}
 .shot-map-zone text{font-family:system-ui,-apple-system,Segoe UI,sans-serif;fill:#241d11;pointer-events:none;user-select:none;font-variant-numeric:tabular-nums}
-.shot-map-zone-title{font-size:8.5px;font-weight:900;letter-spacing:.035em}
-.shot-map-zone-count{font-size:7.5px;font-weight:800}
-.shot-map-zone-pct{font-size:7px;font-weight:700}
+.shot-map-zone-title{font-size:10px;font-weight:900;letter-spacing:.02em}
+.shot-map-zone-count{font-size:9px;font-weight:800}
+.shot-map-zone-pct{font-size:8px;font-weight:700}
 .shot-map-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 14px;margin:8px 0;font-size:11px;color:var(--mut)}
 .shot-map-legend span{display:inline-flex;align-items:center;gap:5px}
 .shot-legend-swatch{width:12px;height:12px;border:1px solid rgba(0,0,0,.12);border-radius:4px}
-.shot-map-help{margin:8px 0}
+.shot-map-help{margin:8px 0;text-align:center}
+.shot-map-entry-layout{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:clamp(12px,1.8vw,22px);margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .shot-map-pick-hint{text-align:center;padding:12px}
-.shot-map-zone-editor{display:flex;flex-direction:column;gap:9px;margin:10px 0;padding:13px;border:1px solid var(--line2);border-radius:16px;background:var(--card2)}
+.shot-map-zone-editor{display:flex;flex-direction:column;gap:9px;margin:0;padding:13px;border:1px solid var(--line2);border-radius:16px;background:var(--card2)}
 .shot-map-zone-actions,.shot-map-session-actions{gap:8px;flex-wrap:wrap}
 .shot-map-zone-actions button,.shot-map-session-actions button{min-height:44px}
 .shot-map-zone-details summary{font-weight:800}
@@ -462,7 +473,15 @@ button.ic:active{transform:translateY(2px) scale(.98);box-shadow:0 1px 0 color-m
 .shot-map-session-row{display:flex;align-items:center;gap:7px;padding:10px 0;border-bottom:1px solid var(--line)}
 .shot-map-session-row:last-child{border-bottom:0}
 .shot-map-session-row button{min-width:42px;min-height:40px;padding:6px 9px}
-@media(max-width:520px){.shot-map-summary,.shot-map-draft-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.shot-map-zone-list{grid-template-columns:1fr}.shot-map-session-row{flex-wrap:wrap}.shot-map-session-row .grow{flex-basis:100%}}
+@media(min-width:760px){.shot-map-entry-layout{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(min-width:1100px){
+  .shot-map-workspace{grid-template-columns:minmax(240px,280px) minmax(0,1fr);gap:clamp(18px,1.7vw,28px)}
+  .shot-map-court-wrap{max-width:1280px}
+  .shot-map-card{padding:clamp(18px,1.4vw,22px)}
+  .shot-map-control-panel{padding-top:8px}
+  .shot-map-entry-layout{grid-template-columns:minmax(320px,.85fr) minmax(0,1.15fr)}
+}
+@media(max-width:520px){.shot-map-zone-list{grid-template-columns:1fr}.shot-map-session-row{flex-wrap:wrap}.shot-map-session-row .grow{flex-basis:100%}}
 
 /* Kosz: własna biblioteka drillów, plany na daty i klikalny dziennik. */
 .kosz-migration{border-color:var(--warn-line);background:linear-gradient(145deg,var(--warn-bg),var(--card) 76%)}
@@ -691,7 +710,7 @@ try {
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-shot-map-2" defer></script>
+<script src="app.js?v=20261121-shot-map-7" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>

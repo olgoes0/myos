@@ -2,7 +2,18 @@
 const fs = require('fs'), path = require('path'), vm = require('vm');
 const DIR = path.join(__dirname, '..');
 const els = {};
-const mk = id => ({ id, value: '', checked: false, innerHTML: '', textContent: '', dataset: {}, style: {}, classList: { toggle() {}, add() {}, remove() {}, contains: () => false }, addEventListener() {}, appendChild() {}, querySelectorAll: () => [], querySelector: () => null, focus() {}, click() {}, setAttribute() {}, select() {}, scrollIntoView() {}, remove() {} });
+const mk = id => {
+  const classes = new Set();
+  return {
+    id, value: '', checked: false, innerHTML: '', textContent: '', dataset: {}, style: {},
+    classList: {
+      toggle(name, force) { if (force === undefined ? !classes.has(name) : force) classes.add(name); else classes.delete(name); },
+      add(name) { classes.add(name); }, remove(name) { classes.delete(name); }, contains(name) { return classes.has(name); }
+    },
+    addEventListener() {}, appendChild() {}, querySelectorAll: () => [], querySelector: () => null,
+    focus() {}, click() {}, setAttribute() {}, select() {}, scrollIntoView() {}, remove() {}
+  };
+};
 const getEl = id => (els[id] = els[id] || mk(id));
 const ctx = {
   console, localStorage: { getItem: () => null, setItem() {} }, alert: () => {}, confirm: () => true, navigator: {},
@@ -147,12 +158,26 @@ run('rzuty: statystyki i wykres dla drilla i okresu', () => {
   ok(f.includes('placeholder="albo wpisz własny drill"'), '  pole na własny drill');
 });
 
-run('shot map: 13 English zones and larger corner tiles', () => {
+run('shot map: compact labels, natural shot zones and wider court', () => {
   const ids = ['layups', 'paint', 'free_throw', 'corner3_left', 'corner3_right', 'mid_corner_left', 'mid_corner_right', 'mid_wing_left', 'mid_top', 'mid_wing_right', 'wing3_left', 'top3', 'wing3_right'];
   ok(JSON.stringify(X.SHOT_MAP_ZONES.map(zone => zone.id)) === JSON.stringify(ids), '  pełny zestaw 13 stref');
   const labels = Object.fromEntries(X.SHOT_MAP_ZONES.map(zone => [zone.id, zone.label]));
   ok(labels.layups === 'Layups' && labels.paint === 'Paint' && labels.free_throw === 'Free Throw' && labels.top3 === 'Top of the Key 3', '  angielskie nazwy obręczy, paint, free throw i top of the key');
-  ok(X.SHOT_MAP_ZONES.find(zone => zone.id === 'corner3_left').w >= 130 && X.SHOT_MAP_ZONES.find(zone => zone.id === 'corner3_right').w >= 130, '  lewy i prawy corner 3 mają szersze pola dotykowe');
+  const zones = Object.fromEntries(X.SHOT_MAP_ZONES.map(zone => [zone.id, zone]));
+  ok(zones.corner3_left.w <= 74 && zones.corner3_right.w <= 74 && zones.wing3_left.w <= 84 && zones.wing3_right.w <= 84 && X.SHOT_MAP_ZONES.every(zone => zone.h <= 40), '  obramówki są lekkie, krótsze i dopasowane do etykiet');
+  ok(zones.corner3_left.x <= 50 && zones.mid_corner_left.x > zones.corner3_left.x && zones.mid_corner_left.x < zones.mid_wing_left.x && zones.mid_corner_left.y <= 130, '  mid-corner jest cofnięty w stronę narożnika, pomiędzy corner 3 i wing');
+  const hoopDistance = zone => Math.hypot(zone.x - 370, zone.y - 84);
+  ok(['mid_corner_left', 'mid_wing_left', 'mid_top'].every(id => hoopDistance(zones[id]) < 333) && ['wing3_left', 'top3'].every(id => hoopDistance(zones[id]) > 333) && Math.abs(hoopDistance(zones.wing3_left) - hoopDistance(zones.top3)) < 30, '  middies są wewnątrz łuku, a trójki są lekko za nim');
+  const inBounds = X.SHOT_MAP_ZONES.every(zone => zone.x - zone.w / 2 >= 10 && zone.x + zone.w / 2 <= 730 && zone.y - zone.h / 2 >= 10 && zone.y + zone.h / 2 <= 670);
+  ok(inBounds, '  wszystkie 13 ramek mieszczą się w boisku');
+  ok(zones.mid_top.y < zones.top3.y && zones.mid_wing_left.y < zones.wing3_left.y, '  middy są przesunięte bliżej kosza niż strefy 3PT');
+  ok(zones.wing3_left.x < zones.mid_wing_left.x && zones.wing3_right.x > zones.mid_wing_right.x, '  skrzydła 3PT są przesunięte na boki jak w zaznaczonym miejscu');
+  const overlaps = X.SHOT_MAP_ZONES.some((zone, index) => X.SHOT_MAP_ZONES.slice(index + 1).some(other =>
+    Math.abs(zone.x - other.x) < (zone.w + other.w) / 2 && Math.abs(zone.y - other.y) < (zone.h + other.h) / 2));
+  ok(!overlaps, '  małe kafelki stref nie nachodzą na siebie');
+  const mapSvg = X.shotMapSvg(X.shotMapFilter(), X.shotMapDraft());
+  ok(mapSvg.includes('viewBox="0 0 740 680"') && mapSvg.includes('C97 329 227 422 370 422C513 422 643 329 690 192'), '  court jest większy, a łuk 3PT biegnie naturalnie od narożników');
+  ok(!mapSvg.includes('shot-map-zone-boundaries') && !mapSvg.includes('M208 202L10 346'), '  nie ma linii stref wychodzących poza boisko');
   const migrated = X.normalizeShotMapZones({ rim: { made: 1, att: 2 }, paint_left: { made: 2, att: 4 }, paint_right: { made: 3, att: 5 }, short_left: { made: 1, att: 3 }, mid_center: { made: 2, att: 4 } });
   ok(migrated.layups.made === 1 && migrated.paint.made === 5 && migrated.mid_corner_left.made === 1 && migrated.mid_top.att === 4, '  stare wpisy łączą się z nowym układem bez utraty wyników');
 });
@@ -180,6 +205,9 @@ run('Kosz: klikalna mapa skuteczności i agregacja statystyk stref', () => {
   ok(stats.shots.length === 2 && stats.att === 25 && stats.zones.layups.att === 15, '  puste pole drill pokazuje sumę wszystkich drillów');
   X.state.screen = 'kosz'; X.state.sub.kosz = 'rzuty'; X.render();
   ok(getEl('app').innerHTML.includes('Mapa rzutów') && getEl('app').innerHTML.includes('shot-map-court'), '  nowa zakładka jest dostępna w Koszu');
+  ok(getEl('app').classList.contains('wide') && getEl('app').classList.contains('shot-map-view'), '  mapa przełącza ekran na układ pełnej szerokości');
+  const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
+  ok(pageHtml.includes('main.shot-map-view{max-width:none}') && pageHtml.includes('grid-template-columns:minmax(240px,280px) minmax(0,1fr)') && pageHtml.includes('.shot-map-court-wrap{max-width:1280px') && pageHtml.includes('.shot-map-court{display:block;width:100%;height:auto;'), '  boisko rośnie proporcjonalnie i wykorzystuje większą szerokość PC');
 });
 
 run('kategorie bloków: własne stałe i tymczasowe, stare wpisy zachowane', () => {
