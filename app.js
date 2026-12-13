@@ -115,12 +115,14 @@ function clearLegacyKoszData(target) {
   return target;
 }
 function normalizeKoszData(target, source = target) {
-  target.shotMapSessions = Array.isArray(target.shotMapSessions) ? target.shotMapSessions.filter(item => item && typeof item === 'object') : [];
+  target.shotMapSessions = Array.isArray(target.shotMapSessions) ? target.shotMapSessions
+    .filter(item => item && typeof item === 'object')
+    .map(item => ({ ...item, zones: normalizeShotMapZones(item.zones) })) : [];
   const knownMapSessionIds = new Set(target.shotMapSessions.map(item => item.id).filter(Boolean));
   const legacyMapShots = Array.isArray(source && source.shots) ? source.shots.filter(item => item && item.source === 'shot-map' && item.zones && typeof item.zones === 'object') : [];
   legacyMapShots.forEach(item => {
     if (item.id && knownMapSessionIds.has(item.id)) return;
-    const migrated = { ...item, id: item.id || uid(), zones: JSON.parse(JSON.stringify(item.zones)) };
+    const migrated = { ...item, id: item.id || uid(), zones: normalizeShotMapZones(item.zones) };
     target.shotMapSessions.push(migrated);
     if (item.id) knownMapSessionIds.add(item.id);
   });
@@ -1281,20 +1283,40 @@ function koszPomiary() {
 // === RZUTY: główne kategorie (do wyboru przy pomiarze) + drille rzutowe z zakładki Drille ===
 const SHOT_CATS = ['Catch and Shoot 3', 'Catch and Shoot Midrange', 'Off the Dribble 3', 'Off the Dribble Midrange', 'Pull-up 3', 'Pull-up Midrange', 'Step-back 3', 'Fadeaway', 'Floater', 'Hook shot', 'Layup', 'Rzut wolny'];
 const SHOT_MAP_ZONES = [
-  { id: 'rim', label: 'Obręcz / restricted', short: 'Obręcz', x: 210, y: 72 },
-  { id: 'paint_left', label: 'Pomalowane – lewa', short: 'Paint L', x: 170, y: 128 },
-  { id: 'paint_right', label: 'Pomalowane – prawa', short: 'Paint P', x: 250, y: 128 },
-  { id: 'short_left', label: 'Krótki półdystans – lewa', short: 'Krótki L', x: 88, y: 124 },
-  { id: 'short_right', label: 'Krótki półdystans – prawa', short: 'Krótki P', x: 332, y: 124 },
-  { id: 'corner3_left', label: 'Róg za 3 – lewy', short: 'Róg 3 L', x: 58, y: 178 },
-  { id: 'corner3_right', label: 'Róg za 3 – prawy', short: 'Róg 3 P', x: 362, y: 178 },
-  { id: 'mid_left', label: 'Półdystans – lewa', short: 'Mid L', x: 96, y: 232 },
-  { id: 'mid_center', label: 'Półdystans – środek', short: 'Mid C', x: 210, y: 220 },
-  { id: 'mid_right', label: 'Półdystans – prawa', short: 'Mid P', x: 324, y: 232 },
-  { id: 'wing3_left', label: 'Skrzydło za 3 – lewe', short: 'Wing 3 L', x: 122, y: 294 },
-  { id: 'top3', label: 'Góra za 3', short: 'Top 3', x: 210, y: 334 },
-  { id: 'wing3_right', label: 'Skrzydło za 3 – prawe', short: 'Wing 3 P', x: 298, y: 294 }
+  { id: 'layups', label: 'Layups', short: 'LAYUPS', x: 280, y: 86, w: 104, h: 54 },
+  { id: 'paint', label: 'Paint', short: 'PAINT', x: 280, y: 162, w: 168, h: 72 },
+  { id: 'free_throw', label: 'Free Throw', short: 'FREE THROW', x: 280, y: 252, w: 118, h: 56 },
+  { id: 'corner3_left', label: 'Left Corner 3', short: 'CORNER 3 L', x: 88, y: 205, w: 136, h: 72 },
+  { id: 'corner3_right', label: 'Right Corner 3', short: 'CORNER 3 R', x: 472, y: 205, w: 136, h: 72 },
+  { id: 'mid_corner_left', label: 'Left Mid-Range Corner', short: 'MID CORNER L', x: 88, y: 302, w: 118, h: 58 },
+  { id: 'mid_corner_right', label: 'Right Mid-Range Corner', short: 'MID CORNER R', x: 472, y: 302, w: 118, h: 58 },
+  { id: 'mid_wing_left', label: 'Left Mid-Range Wing', short: 'MID WING L', x: 150, y: 375, w: 118, h: 58 },
+  { id: 'mid_top', label: 'Mid-Range Top', short: 'MID TOP', x: 280, y: 375, w: 118, h: 58 },
+  { id: 'mid_wing_right', label: 'Right Mid-Range Wing', short: 'MID WING R', x: 410, y: 375, w: 118, h: 58 },
+  { id: 'wing3_left', label: 'Left 3PT Wing', short: 'WING 3 L', x: 150, y: 455, w: 118, h: 62 },
+  { id: 'top3', label: 'Top of the Key 3', short: 'TOP KEY 3', x: 280, y: 455, w: 124, h: 62 },
+  { id: 'wing3_right', label: 'Right 3PT Wing', short: 'WING 3 R', x: 410, y: 455, w: 118, h: 62 }
 ];
+const SHOT_MAP_ZONE_ALIASES = {
+  rim: 'layups', paint_left: 'paint', paint_right: 'paint',
+  short_left: 'mid_corner_left', short_right: 'mid_corner_right',
+  mid_left: 'mid_wing_left', mid_right: 'mid_wing_right', mid_center: 'mid_top'
+};
+function normalizeShotMapZones(zones) {
+  const normalized = {};
+  const knownIds = new Set(SHOT_MAP_ZONES.map(zone => zone.id));
+  Object.entries(zones && typeof zones === 'object' && !Array.isArray(zones) ? zones : {}).forEach(([oldId, value]) => {
+    const id = SHOT_MAP_ZONE_ALIASES[oldId] || oldId;
+    if (!knownIds.has(id) || !value || typeof value !== 'object') return;
+    const att = Math.max(0, Math.floor(Number(value.att) || 0));
+    const made = Math.max(0, Math.min(att, Math.floor(Number(value.made) || 0)));
+    if (!att) return;
+    normalized[id] = normalized[id] || { made: 0, att: 0 };
+    normalized[id].made += made;
+    normalized[id].att += att;
+  });
+  return normalized;
+}
 function shotDrillOpts(cur) {
   const own = data.drills.filter(d => d.block === 'rzut').map(d => d.name).filter(n => !SHOT_CATS.includes(n));
   const grp = (label, list) => list.length ? `<optgroup label="${label}">${list.map(n => `<option value="${esc(n)}" ${n === cur ? 'selected' : ''}>${esc(n)}</option>`).join('')}</optgroup>` : '';
@@ -1448,31 +1470,32 @@ function shotMapSvg(filter, draft) {
     const current = draft.zones[zone.id];
     const display = current ? `${current.made}/${current.att}` : (historic.att ? `${historic.made}/${historic.att}` : '—');
     const value = current || historic;
-    const pct = value.att ? shotMapPercent(value.made, value.att) : (current ? '0.0%' : 'brak danych');
-    const colorSource = historic.att ? historic : (current || historic);
+    const pct = value.att ? shotMapPercent(value.made, value.att) : '—';
+    const colorSource = current || historic;
     const selected = draft.selectedZone === zone.id;
-    const title = `${zone.label}: ${historic.att ? `${historic.made}/${historic.att}, ${shotMapPercent(historic.made, historic.att)} w wybranym okresie` : 'brak zapisanych rzutów w wybranym okresie'}${current ? `; bieżący wpis ${current.made}/${current.att}` : ''}`;
+    const title = `${zone.label}: ${historic.att ? `${historic.made}/${historic.att}, ${shotMapPercent(historic.made, historic.att)} in selected period` : 'no shots in selected period'}${current ? `; current session ${current.made}/${current.att}` : ''}`;
     return `<g class="shot-map-zone${selected ? ' selected' : ''}" role="button" tabindex="0" data-act="shotMapZonePick" data-zone="${zone.id}" aria-label="${esc(title)}">
-      <title>${esc(title)}</title><rect x="${zone.x - 40}" y="${zone.y - 27}" width="80" height="54" rx="9" fill="${shotMapHeatColor(colorSource.made, colorSource.att)}"/>
-      <text class="shot-map-zone-title" x="${zone.x}" y="${zone.y - 9}" text-anchor="middle">${esc(zone.short)}</text>
-      <text class="shot-map-zone-count" x="${zone.x}" y="${zone.y + 5}" text-anchor="middle">${display}${current ? ' · wpis' : ''}</text>
-      <text class="shot-map-zone-pct" x="${zone.x}" y="${zone.y + 18}" text-anchor="middle">${pct}</text>
+      <title>${esc(title)}</title><rect x="${zone.x - zone.w / 2}" y="${zone.y - zone.h / 2}" width="${zone.w}" height="${zone.h}" rx="8" fill="${shotMapHeatColor(colorSource.made, colorSource.att)}"/>
+      <text class="shot-map-zone-title" x="${zone.x}" y="${zone.y - 11}" text-anchor="middle">${esc(zone.short)}</text>
+      <text class="shot-map-zone-count" x="${zone.x}" y="${zone.y + 3}" text-anchor="middle">${display}</text>
+      <text class="shot-map-zone-pct" x="${zone.x}" y="${zone.y + 17}" text-anchor="middle">${pct}</text>
     </g>`;
   }).join('');
-  return `<div class="shot-map-court-wrap"><svg class="shot-map-court" viewBox="0 0 420 400" role="group" aria-label="Klikalna mapa stref rzutowych">
+  return `<div class="shot-map-court-wrap"><svg class="shot-map-court" viewBox="0 0 560 640" role="group" aria-label="Clickable 13-zone basketball shot map">
     <defs><linearGradient id="shotMapWood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f3df91"/><stop offset=".55" stop-color="#dfc363"/><stop offset="1" stop-color="#f0d982"/></linearGradient>
       <pattern id="shotMapGrain" width="56" height="42" patternUnits="userSpaceOnUse"><path d="M0 0H56M0 41H56M18 0V41M44 0V41" fill="none" stroke="#ad9147" stroke-opacity=".16" stroke-width="1"/></pattern></defs>
-    <rect x="18" y="14" width="384" height="372" rx="5" fill="url(#shotMapWood)" stroke="#fff7d5" stroke-width="5"/>
-    <rect x="22" y="18" width="376" height="364" fill="url(#shotMapGrain)"/>
+    <rect x="16" y="14" width="528" height="612" rx="7" fill="url(#shotMapWood)" stroke="#fff7d5" stroke-width="5"/>
+    <rect x="20" y="18" width="520" height="604" fill="url(#shotMapGrain)"/>
     <g class="shot-map-lines" fill="none" stroke="#554323" stroke-width="2.2">
-      <rect x="22" y="18" width="376" height="364"/>
-      <path d="M38 174V18M382 174V18M38 174Q210 354 382 174"/>
-      <rect x="155" y="18" width="110" height="145"/>
-      <circle cx="210" cy="163" r="54"/>
-      <path d="M176 60Q210 102 244 60"/>
-      <line x1="185" y1="34" x2="235" y2="34" stroke-width="4"/>
-      <circle cx="210" cy="53" r="12" stroke="#c94831" stroke-width="3"/>
-      <path d="M162 382A48 48 0 0 1 258 382"/>
+      <rect x="20" y="18" width="520" height="604"/>
+      <path d="M72 210V18M488 210V18M72 210Q280 476 488 210"/>
+      <rect x="220" y="18" width="120" height="228"/>
+      <circle cx="280" cy="246" r="60"/>
+      <line x1="220" y1="246" x2="340" y2="246"/>
+      <line x1="250" y1="44" x2="310" y2="44" stroke-width="4"/>
+      <circle cx="280" cy="65" r="13" stroke="#c94831" stroke-width="3"/>
+      <path d="M175 622A105 105 0 0 0 385 622"/>
+      <line x1="20" y1="622" x2="540" y2="622"/>
     </g>
     ${zones}
   </svg></div>`;
