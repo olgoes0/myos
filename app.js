@@ -18,6 +18,10 @@ const LEGACY_AREAS = {
   inne:    { label: 'Inne',        color: '#eab308' }
 };
 const DEFAULT_CATEGORIES = [{ id: 'training', label: 'Trening', color: '#8b5cf6' }];
+const LONG_GOAL_STATUSES = ['planned', 'active', 'paused', 'completed'];
+const LONG_GOAL_STATUS_LABELS = { planned: 'Planowany', active: 'Aktywny', paused: 'Wstrzymany', completed: 'Ukończony' };
+const LONG_GOAL_HORIZONS = { week: 'Tydzień', month: 'Miesiąc', days90: '90 dni', year: 'Rok', custom: 'Własny termin', none: 'Bez terminu' };
+const LONG_GOAL_AREA_SUGGESTIONS = ['Zdrowie', 'Praca', 'Finanse', 'Relacje', 'Nauka', 'Rozwój', 'Dom', 'Koszykówka', 'Inne'];
 const TEMP_AREA_PREFIX = 'tmp:';
 const DNI = ['Pn', 'Wt', 'Śr', 'Cz', 'Pt', 'So', 'Nd'];                  // 0 = poniedziałek
 const DNI_LONG = ['Poniedziałek', 'Wtorek', 'Środa', 'Czwartek', 'Piątek', 'Sobota', 'Niedziela'];
@@ -81,6 +85,42 @@ const sleepH = (bed, wake) => {
   return Math.round(m / 6) / 10;
 };
 const byId = (arr, id) => (arr || []).find(x => x.id === id);
+function validGoalDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = parseISO(value);
+  return iso(date) === value ? value : '';
+}
+function addGoalMonths(dateString, months) {
+  const source = parseISO(dateString), day = source.getDate();
+  const target = new Date(source.getFullYear(), source.getMonth() + months, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  target.setDate(Math.min(day, lastDay));
+  return iso(target);
+}
+function longGoalHorizonDeadline(horizon, from = todayISO()) {
+  const base = validGoalDate(from) || todayISO();
+  if (horizon === 'week') return addDays(base, 7);
+  if (horizon === 'month') return addGoalMonths(base, 1);
+  if (horizon === 'days90') return addDays(base, 90);
+  if (horizon === 'year') return addGoalMonths(base, 12);
+  return '';
+}
+function normalizeLongTermGoals(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter(goal => goal && typeof goal === 'object' && !Array.isArray(goal)).map(goal => {
+    const deadline = validGoalDate(goal.deadline);
+    const horizon = Object.prototype.hasOwnProperty.call(LONG_GOAL_HORIZONS, goal.horizon)
+      ? goal.horizon : deadline ? 'custom' : 'none';
+    const status = LONG_GOAL_STATUSES.includes(goal.status) ? goal.status : 'planned';
+    const steps = Array.isArray(goal.steps) ? goal.steps.filter(step => step && typeof step === 'object' && !Array.isArray(step)).map(step => ({
+      ...step, id: String(step.id || uid()), text: String(step.text ?? step.name ?? step.title ?? '').trim(),
+      deadline: validGoalDate(step.deadline), done: !!step.done
+    })).filter(step => step.text) : [];
+    return { ...goal, id: String(goal.id || uid()), name: String(goal.name ?? goal.title ?? ''),
+      area: String(goal.area ?? goal.category ?? '').trim(), description: String(goal.description ?? ''),
+      horizon, deadline, status, steps, createdAt: validGoalDate(goal.createdAt) || todayISO() };
+  });
+}
 
 function hasLegacyKoszData(obj) {
   const hasItems = key => Array.isArray(obj && obj[key]) && obj[key].length > 0;
@@ -165,6 +205,7 @@ function DEFAULTS() {
     profile: { sex: 'm', age: null, height: null, weight: null, activity: 1.55, surplus: 300, protG: 2, fatG: 0.9, waterMlKg: 35 },
     draft: null,
     days: {},
+    longTermGoals: [],
     reminders: [],
     minimum: DEFAULT_MIN.map(label => ({ id: uid(), label })),
     shots: [],
@@ -210,6 +251,7 @@ function load() {
     d.drills = (Array.isArray(d.drills) ? d.drills : []).map(x => typeof x === 'string'
       ? { id: uid(), name: x, block: '', time: null, reps: '', link: '', works: '', note: '' } : x);
     normalizeKoszData(d, obj);
+    d.longTermGoals = normalizeLongTermGoals(d.longTermGoals);
     d.texts = Object.assign(DEFAULTS().texts, obj.texts || {});
     // migracja: dodaj nowe produkty i popraw tylko pola ze starymi wartościami domyślnymi
     migrateFoods(d, obj.foodsV);
@@ -3243,6 +3285,195 @@ function bizNauka() {
       ${b.insights ? `<div class="mut" style="white-space:pre-line">${esc(b.insights)}</div>` : ''}` });
 }
 
+// === CELE DŁUGOTERMINOWE ===
+function longGoalHorizonPreviewText(horizon, originalHorizon = '', originalDeadline = '') {
+  if (horizon === 'custom') return 'Własny termin jest opcjonalny — możesz dodać go teraz albo później.';
+  if (horizon === 'none') return 'Bez terminu — cel nie będzie przypisany do daty.';
+  const deadline = horizon === originalHorizon && validGoalDate(originalDeadline)
+    ? originalDeadline : longGoalHorizonDeadline(horizon);
+  return deadline ? `Szacowany termin: ${fmtDate(deadline)}.` : '';
+}
+function longGoalEditorCard() {
+  const editorId = state.longGoalEditorId;
+  const goal = editorId && editorId !== 'new' ? byId(data.longTermGoals, editorId) : null;
+  if (editorId !== 'new' && !goal) { state.longGoalEditorId = null; return ''; }
+  const horizon = goal ? goal.horizon : 'none';
+  const selectedStatus = goal ? goal.status : 'planned';
+  const areas = [...new Set([...LONG_GOAL_AREA_SUGGESTIONS, ...(data.longTermGoals || []).map(item => item.area).filter(Boolean), goal && goal.area].filter(Boolean))]
+    .sort((a, b) => a.localeCompare(b, 'pl'));
+  const horizonOptions = Object.entries(LONG_GOAL_HORIZONS).map(([value, label]) => `<option value="${value}" ${horizon === value ? 'selected' : ''}>${label}</option>`).join('');
+  const statusOptions = LONG_GOAL_STATUSES.map(value => `<option value="${value}" ${selectedStatus === value ? 'selected' : ''}>${LONG_GOAL_STATUS_LABELS[value]}</option>`).join('');
+  const originalDeadline = goal && goal.deadline || '';
+  return `<section class="card long-goal-editor" aria-label="${goal ? 'Edycja celu' : 'Nowy cel'}">
+    <div class="long-goal-editor-heading"><div><div class="mut">${goal ? 'EDYTUJ CEL' : 'NOWY CEL'}</div><h2>${goal ? 'Zmień szczegóły' : 'Zdefiniuj kierunek'}</h2></div>
+      <button class="x" data-act="longGoalCancel" aria-label="zamknij edytor celu">✕</button></div>
+    <label for="longGoalName">Nazwa celu <span class="long-goal-required">wymagane</span></label>
+    <input id="longGoalName" maxlength="120" value="${esc(goal && goal.name || '')}" placeholder="np. Przygotować się do półmaratonu" data-enter="longGoalSave" autocomplete="off">
+    <div class="grid2 long-goal-form-grid">
+      <div><label for="longGoalArea">Obszar / kategoria <span class="mut">opcjonalnie</span></label>
+        <input id="longGoalArea" list="longGoalAreaOptions" value="${esc(goal && goal.area || '')}" placeholder="np. Zdrowie" autocomplete="off">
+        <datalist id="longGoalAreaOptions">${areas.map(area => `<option value="${esc(area)}">`).join('')}</datalist></div>
+      <div><label for="longGoalStatus">Status</label><select id="longGoalStatus">${statusOptions}</select></div>
+    </div>
+    <label for="longGoalDescription">Opis <span class="mut">opcjonalnie</span></label>
+    <textarea id="longGoalDescription" maxlength="2000" rows="3" placeholder="Po co ten cel i jak poznam, że go osiągnąłem?">${esc(goal && goal.description || '')}</textarea>
+    <div class="grid2 long-goal-form-grid">
+      <div><label for="longGoalHorizon">Horyzont lub termin <span class="mut">opcjonalnie</span></label>
+        <select id="longGoalHorizon" data-chg="longGoalHorizonPreview" data-original-horizon="${esc(goal && goal.horizon || '')}" data-original-deadline="${esc(originalDeadline)}">${horizonOptions}</select>
+        <div class="mut long-goal-horizon-preview" id="longGoalHorizonPreview">${esc(longGoalHorizonPreviewText(horizon, goal && goal.horizon, originalDeadline))}</div></div>
+      <div class="long-goal-custom-date" id="longGoalCustomDeadlineWrap" ${horizon === 'custom' ? '' : 'hidden'}>
+        <label for="longGoalDeadline">Własny deadline <span class="mut">opcjonalnie</span></label>
+        <input id="longGoalDeadline" type="date" value="${esc(horizon === 'custom' ? originalDeadline : '')}">
+      </div>
+    </div>
+    <div class="row keep long-goal-editor-actions"><button class="pri" data-act="longGoalSave" data-id="${esc(goal && goal.id || '')}">${goal ? 'Zapisz zmiany' : 'Dodaj cel'}</button>
+      <button data-act="longGoalCancel">Anuluj</button></div>
+  </section>`;
+}
+function longGoalStepEditorMarkup(goal, step) {
+  return `<div class="long-goal-step-editor card2">
+    <label for="longGoalStepEditText">Nazwa kroku</label><input id="longGoalStepEditText" maxlength="160" value="${esc(step.text)}" data-enter="longGoalStepSave">
+    <label for="longGoalStepEditDeadline">Termin <span class="mut">opcjonalnie</span></label><input id="longGoalStepEditDeadline" type="date" value="${esc(step.deadline || '')}">
+    <div class="row keep long-goal-step-actions"><button class="pri" data-act="longGoalStepSave" data-goal-id="${esc(goal.id)}" data-step-id="${esc(step.id)}">Zapisz krok</button>
+      <button data-act="longGoalStepCancel">Anuluj</button></div>
+  </div>`;
+}
+function longGoalStepsMarkup(goal) {
+  const steps = Array.isArray(goal.steps) ? goal.steps : [];
+  const done = steps.filter(step => step.done).length;
+  const openByDefault = goal.status === 'active';
+  const isEditing = state.longGoalStepEditor && state.longGoalStepEditor.goalId === goal.id;
+  const isOpen = Object.prototype.hasOwnProperty.call(state.longGoalStepsOpen || {}, goal.id)
+    ? !!state.longGoalStepsOpen[goal.id] : openByDefault;
+  const rows = steps.map(step => {
+    const editing = isEditing && state.longGoalStepEditor.stepId === step.id;
+    return editing ? longGoalStepEditorMarkup(goal, step) : `<div class="long-goal-step ${step.done ? 'is-done' : ''}">
+      <input type="checkbox" data-chg="longGoalStepDone" data-goal-id="${esc(goal.id)}" data-step-id="${esc(step.id)}" ${step.done ? 'checked' : ''} aria-label="krok ukończony: ${esc(step.text)}">
+      <div class="long-goal-step-copy"><b>${esc(step.text)}</b>${step.deadline ? `<small class="long-goal-step-deadline">Termin: ${fmtDate(step.deadline)}</small>` : ''}</div>
+      <div class="long-goal-step-actions"><button class="x" data-act="longGoalStepEdit" data-goal-id="${esc(goal.id)}" data-step-id="${esc(step.id)}" aria-label="edytuj krok">✎</button>
+        <button class="x" data-act="longGoalStepDelete" data-goal-id="${esc(goal.id)}" data-step-id="${esc(step.id)}" aria-label="usuń krok">✕</button></div>
+    </div>`;
+  }).join('');
+  return `<details class="long-goal-steps" data-long-goal-steps data-goal-id="${esc(goal.id)}" ${isOpen || isEditing ? 'open' : ''}>
+    <summary><span>Mniejsze kroki</span><span class="long-goal-steps-count">${steps.length ? `${done} / ${steps.length} ukończone` : 'brak kroków'}</span></summary>
+    ${steps.length ? `<div class="long-goal-progress" role="img" aria-label="Postęp ${done} z ${steps.length} kroków"><span style="width:${Math.round(done / steps.length * 100)}%"></span></div><div class="long-goal-step-list">${rows}</div>` : '<div class="hint long-goal-no-steps">Dodaj kamienie milowe, gdy będziesz gotowy — nie pojawią się na liście zadań dnia.</div>'}
+    ${isEditing ? '' : `<div class="long-goal-step-add"><div class="long-goal-step-add-fields"><input id="longGoalStepText-${esc(goal.id)}" maxlength="160" placeholder="Dodaj mniejszy krok" aria-label="nazwa kroku dla ${esc(goal.name)}">
+      <input id="longGoalStepDeadline-${esc(goal.id)}" type="date" aria-label="opcjonalny termin kroku"></div>
+      <button class="soft" data-act="longGoalStepAdd" data-goal-id="${esc(goal.id)}">＋ Dodaj krok</button></div>`}
+  </details>`;
+}
+function longGoalStatusButtons(goal) {
+  const actions = {
+    planned: [['active', 'Aktywuj', 'pri']],
+    active: [['paused', 'Wstrzymaj', ''], ['completed', 'Oznacz jako ukończony', 'soft']],
+    paused: [['active', 'Wznów', 'pri'], ['completed', 'Oznacz jako ukończony', 'soft']],
+    completed: [['active', 'Wznów cel', '']]
+  }[goal.status] || [];
+  return actions.map(([status, label, cls]) => `<button class="${cls}" data-act="longGoalStatus" data-id="${esc(goal.id)}" data-status="${status}">${label}</button>`).join('');
+}
+function longGoalCard(goal) {
+  const steps = Array.isArray(goal.steps) ? goal.steps : [];
+  const doneSteps = steps.filter(step => step.done).length;
+  const dueDate = validGoalDate(goal.deadline);
+  const overdue = dueDate && dueDate < todayISO() && goal.status !== 'completed';
+  const statusLabel = LONG_GOAL_STATUS_LABELS[goal.status] || LONG_GOAL_STATUS_LABELS.planned;
+  const area = goal.area ? esc(goal.area) : 'Bez obszaru';
+  return `<article class="card long-goal-card long-goal-${esc(goal.status)}">
+    <div class="long-goal-card-head"><div class="long-goal-tags"><span class="long-goal-status long-goal-status-${esc(goal.status)}">${statusLabel}</span><span class="long-goal-area">${area}</span></div>
+      <span class="long-goal-period ${overdue ? 'is-overdue' : ''}">${dueDate ? `Do ${fmtDate(dueDate)} · ${esc(LONG_GOAL_HORIZONS[goal.horizon] || 'Termin')}` : esc(LONG_GOAL_HORIZONS[goal.horizon] || 'Bez terminu')}${overdue ? ' · po terminie' : ''}</span></div>
+    <h3>${esc(goal.name || 'Cel bez nazwy')}</h3>
+    ${goal.description ? `<p class="long-goal-description">${esc(goal.description)}</p>` : ''}
+    ${longGoalStepsMarkup(goal)}
+    <div class="long-goal-card-actions"><div class="long-goal-status-actions">${longGoalStatusButtons(goal)}</div>
+      <div class="long-goal-manage-actions"><button class="soft" data-act="longGoalEdit" data-id="${esc(goal.id)}">Edytuj</button>
+        <button class="x" data-act="longGoalDelete" data-id="${esc(goal.id)}" aria-label="usuń cel ${esc(goal.name)}">✕</button></div></div>
+  </article>`;
+}
+function compareLongGoals(a, b, sortBy = 'deadline', direction = 'asc') {
+  const directionFactor = direction === 'desc' ? -1 : 1;
+  let comparison = 0;
+  if (sortBy === 'deadline') {
+    const dateA = validGoalDate(a.deadline), dateB = validGoalDate(b.deadline);
+    if (!dateA && dateB) return 1;
+    if (dateA && !dateB) return -1;
+    comparison = dateA.localeCompare(dateB) * directionFactor;
+  } else if (sortBy === 'area') {
+    const areaA = String(a.area || ''), areaB = String(b.area || '');
+    if (!areaA && areaB) return 1;
+    if (areaA && !areaB) return -1;
+    comparison = areaA.localeCompare(areaB, 'pl', { sensitivity: 'base' }) * directionFactor;
+  } else if (sortBy === 'horizon') {
+    const order = ['week', 'month', 'days90', 'year', 'custom', 'none'];
+    comparison = (order.indexOf(a.horizon) - order.indexOf(b.horizon)) * directionFactor;
+  } else {
+    comparison = String(a.name || '').localeCompare(String(b.name || ''), 'pl', { sensitivity: 'base' }) * directionFactor;
+  }
+  return comparison || String(a.name || '').localeCompare(String(b.name || ''), 'pl', { sensitivity: 'base' });
+}
+function longGoalStatusColumn(status, title, goals) {
+  return `<section class="long-goal-column long-goal-column-${status}" aria-label="${title}">
+    <header class="long-goal-column-header"><div><h2>${title}</h2><small>${status === 'active' ? 'W realizacji' : status === 'planned' ? 'Na później' : LONG_GOAL_STATUS_LABELS[status]}</small></div>
+      <span class="long-goal-column-count">${goals.length}</span></header>
+    <div class="long-goal-column-cards">${goals.map(longGoalCard).join('') || '<div class="long-goal-column-empty">Brak celów w tej kolumnie</div>'}</div>
+  </section>`;
+}
+function screenCele() {
+  const goals = Array.isArray(data.longTermGoals) ? data.longTermGoals : [];
+  const filters = Object.assign({ period: 'all', area: 'all', status: 'all' }, state.longGoalFilters || {});
+  const sort = Object.assign({ by: 'deadline', direction: 'asc' }, state.longGoalSort || {});
+  const sortBy = ['deadline', 'area', 'horizon', 'name'].includes(sort.by) ? sort.by : 'deadline';
+  const direction = sort.direction === 'desc' ? 'desc' : 'asc';
+  const areas = [...new Set(goals.map(goal => goal.area).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pl'));
+  const counts = Object.fromEntries(LONG_GOAL_STATUSES.map(status => [status, goals.filter(goal => goal.status === status).length]));
+  const matches = goals.filter(goal => {
+    if (filters.period === 'overdue') {
+      if (!goal.deadline || goal.deadline >= todayISO() || goal.status === 'completed') return false;
+    } else if (filters.period !== 'all' && goal.horizon !== filters.period) return false;
+    if (filters.area === '__none__' && goal.area) return false;
+    if (filters.area !== 'all' && filters.area !== '__none__' && goal.area !== filters.area) return false;
+    if (filters.status !== 'all' && goal.status !== filters.status) return false;
+    return true;
+  }).sort((a, b) => compareLongGoals(a, b, sortBy, direction));
+  const group = status => matches.filter(goal => goal.status === status);
+  const periods = [['all', 'Wszystkie okresy'], ...Object.entries(LONG_GOAL_HORIZONS).map(([value, label]) => [value, value === 'none' ? 'Bez terminu' : label]), ['overdue', 'Po terminie']];
+  const periodOptions = periods.map(([value, label]) => `<option value="${value}" ${filters.period === value ? 'selected' : ''}>${label}</option>`).join('');
+  const areaOptions = [['all', 'Wszystkie obszary'], ['__none__', 'Bez obszaru'], ...areas.map(area => [area, area])]
+    .map(([value, label]) => `<option value="${esc(value)}" ${filters.area === value ? 'selected' : ''}>${esc(label)}</option>`).join('');
+  const statusOptions = [['all', 'Wszystkie kolumny'], ...LONG_GOAL_STATUSES.map(status => [status, LONG_GOAL_STATUS_LABELS[status]])]
+    .map(([value, label]) => `<option value="${value}" ${filters.status === value ? 'selected' : ''}>${label}</option>`).join('');
+  const sortByOptions = [['deadline', 'Termin'], ['area', 'Obszar / kategoria'], ['horizon', 'Horyzont'], ['name', 'Nazwa celu']]
+    .map(([value, label]) => `<option value="${value}" ${sortBy === value ? 'selected' : ''}>${label}</option>`).join('');
+  const directionLabels = sortBy === 'deadline' ? [['asc', 'Najbliższy → najdalszy'], ['desc', 'Najdalszy → najbliższy']]
+    : sortBy === 'horizon' ? [['asc', 'Krótszy → dłuższy'], ['desc', 'Dłuższy → krótszy']]
+      : [['asc', 'A–Z'], ['desc', 'Z–A']];
+  const directionOptions = directionLabels.map(([value, label]) => `<option value="${value}" ${direction === value ? 'selected' : ''}>${label}</option>`).join('');
+  const statuses = filters.status === 'all' ? LONG_GOAL_STATUSES : [filters.status];
+  const editor = state.longGoalEditorId !== null ? longGoalEditorCard() : '';
+  return `<h1 class="long-goal-page-title">🎯 Cele</h1>
+    <div class="sub">Ważne kierunki i kamienie milowe — niezależnie od codziennej listy zadań.</div>
+    <div class="card long-goal-intro"><div><b>Najpierw kierunek, potem kroki.</b><span>Nie musisz realizować wszystkich celów naraz. Przeglądaj je według statusu i sortuj po tym, co jest dla Ciebie ważne.</span></div>
+      <button class="pri" data-act="longGoalNew">＋ Nowy cel</button></div>
+    <div class="long-goal-stats" aria-label="Podsumowanie celów">
+      <div><b>${counts.active}</b><span>Aktywne</span></div><div><b>${counts.planned}</b><span>Planowane</span></div>
+      <div><b>${counts.paused}</b><span>Wstrzymane</span></div><div><b>${counts.completed}</b><span>Ukończone</span></div>
+    </div>
+    <div class="card long-goal-filters"><div class="long-goal-filter-heading"><b>Filtruj i sortuj</b><span class="mut">${matches.length} z ${goals.length} celów</span></div>
+      <div class="long-goal-filter-grid">
+        <div><label for="longGoalFilterPeriod">Okres / termin</label><select id="longGoalFilterPeriod" data-chg="longGoalFilter" data-f="period">${periodOptions}</select></div>
+        <div><label for="longGoalFilterArea">Obszar / kategoria</label><select id="longGoalFilterArea" data-chg="longGoalFilter" data-f="area">${areaOptions}</select></div>
+        <div><label for="longGoalFilterStatus">Status / kolumny</label><select id="longGoalFilterStatus" data-chg="longGoalFilter" data-f="status">${statusOptions}</select></div>
+        <div><label for="longGoalSortBy">Sortuj według</label><select id="longGoalSortBy" data-chg="longGoalSort" data-f="by">${sortByOptions}</select></div>
+        <div><label for="longGoalSortDirection">Kolejność</label><select id="longGoalSortDirection" data-chg="longGoalSort" data-f="direction">${directionOptions}</select></div>
+      </div>
+    </div>
+    ${editor}
+    ${matches.length ? `<div class="long-goal-board" aria-label="Cele pogrupowane według statusu">${statuses.map(status => longGoalStatusColumn(status,
+      ({ active: 'Aktywne', planned: 'Planowane', paused: 'Wstrzymane', completed: 'Ukończone' })[status], group(status))).join('')}</div>`
+      : `<div class="card long-goal-empty"><div class="long-goal-empty-icon">◎</div><h2>${goals.length ? 'Brak celów pasujących do filtrów' : 'Tu zaczyna się Twój kierunek'}</h2>
+        <p>${goals.length ? 'Zmień filtry albo dodaj cel z innym okresem, obszarem lub statusem.' : 'Dodaj cel, wybierz horyzont — albo zostaw go bez terminu. Opis i kroki możesz uzupełnić później.'}</p>
+        ${goals.length ? '<button class="soft" data-act="longGoalFilterReset">Wyczyść filtry</button>' : '<button class="pri" data-act="longGoalNew">＋ Dodaj pierwszy cel</button>'}</div>`}`;
+}
+
 // === EKRAN: KOMPAS ===
 function screenKompas() {
   const T = data.texts;
@@ -3676,7 +3907,7 @@ function screenUstaw() {
   <div class="sec"><h2>Gdzie co edytować</h2></div>
   <div class="card"><div class="hint" style="margin-top:0">
     Biblioteka drillów i własne kategorie → KOSZ › Drille · Plany na konkretne daty → KOSZ › Plan hali · notatki i odnośniki → KOSZ › Dziennik ·
-    Treningi siłowe i rutyna → CIAŁO · Waga i dieta → DIETA/SEN · cele → DZIŚ · Kompas → KOMPAS.
+    Treningi siłowe i rutyna → CIAŁO · Waga i dieta → DIETA/SEN · cele długoterminowe → CELE · cele na dziś → DZIŚ · Kompas → KOMPAS.
   </div></div>
 
   ${themeSection()}
@@ -4327,19 +4558,20 @@ function themeSection() {
 const state = {
   screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()), motivationReturnScreen: null,
   chartDrill: null, shotMapDraft: null, foodQ: '', foodFilter: 'all', drillBlock: '', drillCategoryId: '', dop: null, wk: null, exName: null, physM: 'vert', month: null,
-  activeDrillDetailId: null,
+  activeDrillDetailId: null, longGoalEditorId: null, longGoalStepEditor: null,
+  longGoalStepsOpen: {}, longGoalFilters: { period: 'all', area: 'all', status: 'all' }, longGoalSort: { by: 'deadline', direction: 'asc' },
   sub: { kosz: 'drille', cialo: 'trening', dieta: 'dzis', biznes: 'dzis', przeglad: 'tydzien' }
 };
 let data = load();
 let lastRenderedScreen = null;
-const SCREENS = { dzis: screenDzis, tydzien: screenTydzien, przypomnienia: screenPrzypomnienia, asystent: screenAsystent, kosz: screenKosz, cialo: screenCialo, dieta: screenDieta,
+const SCREENS = { dzis: screenDzis, tydzien: screenTydzien, cele: screenCele, przypomnienia: screenPrzypomnienia, asystent: screenAsystent, kosz: screenKosz, cialo: screenCialo, dieta: screenDieta,
   biznes: screenBiznes, kompas: screenKompas, przeglad: screenPrzeglad, ustaw: screenUstaw, motywacja: screenMotywacja };
-const TITLES = { dzis: 'Dziś', tydzien: 'Tydzień', przypomnienia: 'Przypomnienia', asystent: 'Asystent AI', kosz: 'Kosz', cialo: 'Ciało', dieta: 'Dieta / Sen', biznes: 'Biznes',
+const TITLES = { dzis: 'Dziś', tydzien: 'Tydzień', cele: 'Cele', przypomnienia: 'Przypomnienia', asystent: 'Asystent AI', kosz: 'Kosz', cialo: 'Ciało', dieta: 'Dieta / Sen', biznes: 'Biznes',
   kompas: 'Kompas', przeglad: 'Przegląd', ustaw: 'Ustawienia', motywacja: 'Strefa motywacji' };
 const DRAWER_GROUPS = [
   ['Codziennie', ['dzis', 'tydzien', 'przypomnienia', 'asystent']],
   ['Trening', ['kosz', 'cialo']],
-  ['Życie', ['dieta', 'biznes', 'kompas', 'przeglad']],
+  ['Życie', ['cele', 'dieta', 'biznes', 'kompas', 'przeglad']],
   ['Reszta', ['ustaw']]
 ];
 
@@ -4357,7 +4589,7 @@ function render() {
   lastRenderedScreen = state.screen;
   // Tydzień oraz mapa rzutów wykorzystują szerokość ekranu zamiast wąskiej kolumny.
   const shotMapView = state.screen === 'kosz' && state.sub.kosz === 'rzuty';
-  appRoot.classList.toggle('wide', state.screen === 'tydzien' || shotMapView);
+  appRoot.classList.toggle('wide', state.screen === 'tydzien' || state.screen === 'cele' || shotMapView);
   appRoot.classList.toggle('shot-map-view', shotMapView);
   const mainNav = document.getElementById('mainNav');
   if (mainNav && typeof mainNav.querySelectorAll === 'function') mainNav.querySelectorAll('[data-to]').forEach(button => {
@@ -4378,6 +4610,7 @@ function renderDrawer() {
 const ICON = {
   dzis: '<svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7M5 9.5V21h14V9.5M9 21v-7h6v7"/></svg>',
   tydzien: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M16 3v4M8 3v4M3 10h18M8 14h2M14 14h2M8 17h2"/></svg>',
+  cele: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5"/><circle cx="12" cy="12" r="2"/><path d="m13.5 10.5 6-6M16 4.5h3.5V8"/></svg>',
   przypomnienia: '<svg viewBox="0 0 24 24"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4M12 3V1"/></svg>',
   asystent: '<svg viewBox="0 0 24 24"><path d="M12 3a7 7 0 0 0-4.7 12.2V19l4.7-2 4.7 2v-3.8A7 7 0 0 0 12 3Z"/><path d="M9 10h.01M15 10h.01M9 13a4 4 0 0 0 6 0M12 1v2M3 12h2M19 12h2"/></svg>',
   kosz: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18M5.6 5.6a9 9 0 0 1 12.8 12.8M18.4 5.6A9 9 0 0 0 5.6 18.4"/></svg>',
@@ -4398,6 +4631,83 @@ function toggleDrawer(open) {
 // === AKCJE (kliknięcia) ===
 const ACT = {
   go: el => { state.screen = el.dataset.to; toggleDrawer(false); window.scrollTo(0, 0); render(); },
+  longGoalNew: () => { state.longGoalEditorId = 'new'; state.longGoalStepEditor = null; render(); },
+  longGoalFilterReset: () => { state.longGoalFilters = { period: 'all', area: 'all', status: 'all' }; render(); },
+  longGoalEdit: el => { if (byId(data.longTermGoals, el.dataset.id)) { state.longGoalEditorId = el.dataset.id; state.longGoalStepEditor = null; render(); } },
+  longGoalCancel: () => { state.longGoalEditorId = null; render(); },
+  longGoalSave: el => {
+    const editingId = el.dataset.id || state.longGoalEditorId;
+    const existing = editingId && editingId !== 'new' ? byId(data.longTermGoals, editingId) : null;
+    const name = String(document.getElementById('longGoalName')?.value || '').trim();
+    if (!name) return alert('Wpisz nazwę celu.');
+    const horizonField = document.getElementById('longGoalHorizon');
+    const selectedHorizon = horizonField && LONG_GOAL_HORIZONS[horizonField.value] ? horizonField.value : 'none';
+    const statusField = document.getElementById('longGoalStatus');
+    const status = statusField && LONG_GOAL_STATUSES.includes(statusField.value) ? statusField.value : 'planned';
+    const customDeadline = validGoalDate(String(document.getElementById('longGoalDeadline')?.value || ''));
+    const deadline = selectedHorizon === 'custom' ? customDeadline
+      : selectedHorizon === 'none' ? ''
+        : existing && existing.horizon === selectedHorizon && validGoalDate(existing.deadline)
+          ? existing.deadline : longGoalHorizonDeadline(selectedHorizon, todayISO());
+    const goal = { ...(existing || {}), id: existing ? existing.id : uid(), name,
+      area: String(document.getElementById('longGoalArea')?.value || '').trim(),
+      description: String(document.getElementById('longGoalDescription')?.value || '').trim(),
+      horizon: selectedHorizon, deadline, status, steps: existing ? existing.steps : [],
+      createdAt: existing ? (validGoalDate(existing.createdAt) || todayISO()) : todayISO(), updatedAt: new Date().toISOString() };
+    data.longTermGoals = Array.isArray(data.longTermGoals) ? data.longTermGoals : [];
+    if (existing) data.longTermGoals[data.longTermGoals.indexOf(existing)] = goal; else data.longTermGoals.push(goal);
+    state.longGoalEditorId = null; state.longGoalStepEditor = null;
+    save(); render();
+  },
+  longGoalStatus: el => {
+    const goal = byId(data.longTermGoals, el.dataset.id), status = el.dataset.status;
+    if (!goal || !LONG_GOAL_STATUSES.includes(status)) return;
+    goal.status = status; goal.updatedAt = new Date().toISOString();
+    save(); render();
+  },
+  longGoalDelete: el => {
+    const goal = byId(data.longTermGoals, el.dataset.id);
+    if (!goal || !confirm(`Usunąć cel „${goal.name || 'bez nazwy'}” razem z jego krokami?`)) return;
+    data.longTermGoals = data.longTermGoals.filter(item => item.id !== goal.id);
+    delete state.longGoalStepsOpen[goal.id];
+    if (state.longGoalEditorId === goal.id) state.longGoalEditorId = null;
+    if (state.longGoalStepEditor && state.longGoalStepEditor.goalId === goal.id) state.longGoalStepEditor = null;
+    save(); render();
+  },
+  longGoalStepAdd: el => {
+    const goal = byId(data.longTermGoals, el.dataset.goalId);
+    if (!goal) return;
+    const text = String(document.getElementById(`longGoalStepText-${goal.id}`)?.value || '').trim();
+    if (!text) return alert('Wpisz nazwę mniejszego kroku.');
+    const deadline = validGoalDate(String(document.getElementById(`longGoalStepDeadline-${goal.id}`)?.value || ''));
+    goal.steps = Array.isArray(goal.steps) ? goal.steps : [];
+    goal.steps.push({ id: uid(), text, deadline, done: false });
+    state.longGoalStepsOpen[goal.id] = true; goal.updatedAt = new Date().toISOString(); save(); render();
+  },
+  longGoalStepEdit: el => {
+    const goal = byId(data.longTermGoals, el.dataset.goalId), step = goal && byId(goal.steps, el.dataset.stepId);
+    if (!step) return;
+    state.longGoalStepEditor = { goalId: goal.id, stepId: step.id };
+    state.longGoalStepsOpen[goal.id] = true; render();
+  },
+  longGoalStepSave: el => {
+    const goalId = el.dataset.goalId || (state.longGoalStepEditor && state.longGoalStepEditor.goalId);
+    const stepId = el.dataset.stepId || (state.longGoalStepEditor && state.longGoalStepEditor.stepId);
+    const goal = byId(data.longTermGoals, goalId), step = goal && byId(goal.steps, stepId);
+    if (!step) { state.longGoalStepEditor = null; render(); return; }
+    const text = String(document.getElementById('longGoalStepEditText')?.value || '').trim();
+    if (!text) return alert('Wpisz nazwę kroku.');
+    step.text = text; step.deadline = validGoalDate(String(document.getElementById('longGoalStepEditDeadline')?.value || ''));
+    state.longGoalStepEditor = null; state.longGoalStepsOpen[goal.id] = true;
+    goal.updatedAt = new Date().toISOString(); save(); render();
+  },
+  longGoalStepCancel: () => { state.longGoalStepEditor = null; render(); },
+  longGoalStepDelete: el => {
+    const goal = byId(data.longTermGoals, el.dataset.goalId);
+    if (!goal || !confirm('Usunąć ten krok z celu?')) return;
+    goal.steps = (goal.steps || []).filter(step => step.id !== el.dataset.stepId);
+    state.longGoalStepsOpen[goal.id] = true; goal.updatedAt = new Date().toISOString(); save(); render();
+  },
   aiStartReview: () => aiStartReview(),
   aiSend: () => aiSendFromComposer(),
   aiApply: () => aiApplyPending(),
@@ -4924,6 +5234,28 @@ const CHG = {
     if (dayFields) dayFields.classList.toggle('hidden', el.value !== 'weekly');
   },
   ev: el => { day(state.date).ev[el.dataset.f] = el.value; save(); },
+  longGoalFilter: el => {
+    state.longGoalFilters = Object.assign({ period: 'all', area: 'all', status: 'all' }, state.longGoalFilters || {});
+    state.longGoalFilters[el.dataset.f] = el.value; render();
+  },
+  longGoalSort: el => {
+    state.longGoalSort = Object.assign({ by: 'deadline', direction: 'asc' }, state.longGoalSort || {});
+    if (el.dataset.f === 'by' && ['deadline', 'area', 'horizon', 'name'].includes(el.value)) state.longGoalSort.by = el.value;
+    if (el.dataset.f === 'direction' && ['asc', 'desc'].includes(el.value)) state.longGoalSort.direction = el.value;
+    render();
+  },
+  longGoalHorizonPreview: el => {
+    const wrap = document.getElementById('longGoalCustomDeadlineWrap');
+    const preview = document.getElementById('longGoalHorizonPreview');
+    if (wrap) wrap.hidden = el.value !== 'custom';
+    if (preview) preview.textContent = longGoalHorizonPreviewText(el.value, el.dataset.originalHorizon, el.dataset.originalDeadline);
+  },
+  longGoalStepDone: el => {
+    const goal = byId(data.longTermGoals, el.dataset.goalId), step = goal && byId(goal.steps, el.dataset.stepId);
+    if (!step) return;
+    step.done = !!el.checked; goal.updatedAt = new Date().toISOString();
+    state.longGoalStepsOpen[goal.id] = true; save(); render();
+  },
   goalDone: el => { const g = byId(day(el.dataset.s).goals, el.dataset.id); if (g) { g.done = el.checked; save(); render(); } },
   goalTxt: el => { const g = byId(day(el.dataset.s).goals, el.dataset.id); if (g) { g.t = el.value.trim() || g.t; save(); render(); } },
   dayf: el => {
@@ -5164,6 +5496,11 @@ document.addEventListener('change', e => {
   const el = e.target.closest ? e.target.closest('[data-chg]') : null;
   if (el && CHG[el.dataset.chg]) CHG[el.dataset.chg](el, e);
 });
+document.addEventListener('toggle', e => {
+  const details = e.target;
+  if (!details || !details.matches) return;
+  if (details.matches('details.long-goal-steps') && state.longGoalStepsOpen) state.longGoalStepsOpen[details.dataset.goalId] = !!details.open;
+}, true);
 // Licznik czasu treningu – odświeża tylko liczbę (bez przerysowania ekranu)
 setInterval(() => {
   const e = document.getElementById('elapsed');
