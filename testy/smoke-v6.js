@@ -30,7 +30,7 @@ const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++
 const run = (name, fn) => { try { fn(); ok(true, name); } catch (e) { ok(false, name + ' – ' + e.message); } };
 
 run('ekrany renderują się bez błędu', () => {
-  for (const sc of ['dzis', 'tydzien', 'przypomnienia', 'asystent', 'kosz', 'cialo', 'dieta', 'biznes', 'kompas', 'przeglad', 'ustaw', 'motywacja']) {
+  for (const sc of ['dzis', 'tydzien', 'cele', 'przypomnienia', 'asystent', 'kosz', 'cialo', 'dieta', 'biznes', 'kompas', 'przeglad', 'ustaw', 'motywacja']) {
     X.state.screen = sc; X.render();
   }
   for (const sub of ['drille', 'hala', 'dziennik', 'rzuty']) { X.state.screen = 'kosz'; X.state.sub.kosz = sub; X.render(); }
