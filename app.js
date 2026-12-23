@@ -34,6 +34,8 @@ const AGENT_NOTE_MAX_CHARS = 50_000;
 const AGENT_NOTE_TITLE_MAX_CHARS = 120;
 const AGENT_IMPORT_FILE_MAX_BYTES = 1_000_000;
 const AGENT_IMPORT_AI_MAX_BYTES = 24_000;
+const AI_ASSISTANT_FILE_MAX_BYTES = 24_000;
+const AI_ASSISTANT_FILE_MAX_READ_BYTES = 1_000_000;
 const OLD_DEFAULT_DRILLS = ['25 pull-up po 1 koźle', '25 C&S 5 miejsc', '10 FT', '10 fadeaway'];
 const KOSZ_SCHEMA_VERSION = 1;
 const SKILLS = ['Rzut C&S', 'Rzut z kroku', 'Rzut za 3', 'Fadeaway', 'Łuk rzutu', 'Finishing z kontaktem', 'Handle P/L',
@@ -4377,7 +4379,7 @@ const AI_REVIEW_AREAS = [
   { id: 'compass', label: 'Kompas i kierunek', description: 'Cele na przyszłość, wartości i kierunek' },
   { id: 'review', label: 'Przegląd tygodnia', description: 'Wygrane, wnioski i priorytety na kolejny tydzień' }
 ];
-let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '', reviewSelection: [], reviewAreas: null };
+let aiChat = { model: localStorage.getItem(AI_MODEL_KEY) === 'strong' ? 'strong' : 'economy', messages: [], pendingActions: [], busy: false, error: '', reviewSelection: [], reviewAreas: null, attachment: null };
 
 function aiUsageToday() {
   const today = new Date().toISOString().slice(0, 10);
@@ -4619,7 +4621,9 @@ function screenAsystent() {
   const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
   const selectedAreaIds = new Set(Array.isArray(aiChat.reviewSelection) ? aiChat.reviewSelection : []);
   const selectedAreaCount = AI_REVIEW_AREAS.filter(area => selectedAreaIds.has(area.id)).length;
-  const messages = aiChat.messages.map(message => `<div class="ai-message ${message.role === 'user' ? 'from-user' : 'from-ai'}"><b>${message.role === 'user' ? 'Ty' : 'Asystent'}</b><div>${esc(message.content)}</div></div>`).join('');
+  const messages = aiChat.messages.map(message => `<div class="ai-message ${message.role === 'user' ? 'from-user' : 'from-ai'}"><b>${message.role === 'user' ? 'Ty' : 'Asystent'}</b><div>${esc(message.content)}</div>${message.attachmentName ? `<small class="ai-attachment-tag">📎 ${esc(message.attachmentName)} · treść użyta tylko przy tej wiadomości</small>` : ''}</div>`).join('');
+  const attachment = aiChat.attachment;
+  const attachmentPanel = attachment ? `<div class="ai-attachment-box"><div class="ai-attachment-header"><b>📎 ${esc(attachment.name)}</b><span>${attachment.bytes.toLocaleString('pl-PL')} B</span><button type="button" data-act="aiAttachmentRemove" ${aiChat.busy ? 'disabled' : ''}>Usuń plik</button></div><details><summary>Podgląd i edycja treści</summary><textarea id="aiAttachmentText" aria-label="Tekst załączonego pliku" ${aiChat.busy ? 'disabled' : ''}>${esc(attachment.text)}</textarea><div class="hint">Plik zostanie wysłany dopiero po kliknięciu „Wyślij do asystenta”. Po edycji kliknij „Użyj zmienionego tekstu”.</div><button type="button" data-act="aiAttachmentApplyText" ${aiChat.busy ? 'disabled' : ''}>Użyj zmienionego tekstu</button></details>${attachment.bytes > AI_ASSISTANT_FILE_MAX_BYTES ? `<div class="hint">Plik ma ${attachment.bytes.toLocaleString('pl-PL')} B; jedno żądanie AI obsługuje maksymalnie ${AI_ASSISTANT_FILE_MAX_BYTES.toLocaleString('pl-PL')} B. Skróć tekst w podglądzie.</div>` : ''}</div>` : '';
   const pending = aiChat.pendingActions.length ? `<div class="card ai-pending"><div class="sec" style="margin-top:0"><h2>Propozycje do zatwierdzenia</h2><small>${aiChat.pendingActions.length}</small></div>
     <ul>${aiChat.pendingActions.map(action => `<li>${esc(aiActionDescription(action))}</li>`).join('')}</ul>
     ${aiChat.pendingActions.some(action => action.type === 'add_meal') ? '<div class="hint">Najpierw sprawdzam bazę Life OS, a przy braku dopasowania Open Food Facts. Dopasowania internetowe są oznaczone — sprawdź nazwę i wartości przed zapisem. Jeśli nie ma pewnego wyniku, pozycja zostanie oznaczona „brak w bazie”.</div>' : ''}
@@ -4628,7 +4632,7 @@ function screenAsystent() {
   return `
   <h1 style="margin:6px 0 4px">🤖 Asystent Life OS</h1>
   <p class="sub">Porozmawiaj o dniu, treningu, posiłkach albo przypomnieniach. W wywiadzie możesz dodatkowo wybrać cele długoterminowe. Asystent najpierw pokaże propozycje — nic nie zmieni bez Twojego zatwierdzenia.</p>
-  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Do Cloudflare AI trafia treść rozmowy i ograniczony kontekst Life OS. W wywiadzie wysyłam tylko zaznaczone obszary; cele długoterminowe wysyłam wyłącznie po zaznaczeniu „Cele”, a wpisy diety i zdrowia obejmują wyłącznie wybrany dzień, Przegląd — wybrany tydzień, a Kompas — zapisany kierunek i ostatnie wpisy. Nie wysyłam całej historii diety ani zdrowia. Zwykły czat nie wysyła bazy diety ani zdrowia. Przy brakującym produkcie do Open Food Facts trafia tylko jego nazwa. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje.</div></div>
+  <div class="card ai-privacy"><b>Twoje dane i prywatność</b><div class="mut">Do Cloudflare AI trafia treść rozmowy i ograniczony kontekst Life OS. W wywiadzie wysyłam tylko zaznaczone obszary; cele długoterminowe wysyłam wyłącznie po zaznaczeniu „Cele”, a wpisy diety i zdrowia obejmują wyłącznie wybrany dzień, Przegląd — wybrany tydzień, a Kompas — zapisany kierunek i ostatnie wpisy. Nie wysyłam całej historii diety ani zdrowia. Zwykły czat nie wysyła bazy diety ani zdrowia. Przy brakującym produkcie do Open Food Facts trafia tylko jego nazwa. Rozmowa pozostaje w pamięci tej strony; Worker jej nie zapisuje. Jeśli dołączysz plik tekstowy (np. .txt, .md, .csv lub .json), jego treść wyśle się do Cloudflare AI dopiero razem z wiadomością. Nie zostanie zapisana w Notatkach ani w danych Life OS; po analizie treść pliku nie zostaje w historii, zostaje tylko nazwa załącznika.</div></div>
   <div class="card ai-controls">
     <div><label for="aiModel" style="margin-top:0">Model</label><select id="aiModel" data-chg="aiModel"><option value="economy" ${aiChat.model === 'economy' ? 'selected' : ''}>Oszczędny · GLM-4.7 Flash</option><option value="strong" ${aiChat.model === 'strong' ? 'selected' : ''}>Mocniejszy · GPT-OSS-120B</option></select></div>
     <div class="ai-usage"><div><b>Szacunkowe użycie dziś</b><span>${usage.neurons.toLocaleString('pl-PL')} / ${AI_FREE_DAILY_NEURONS.toLocaleString('pl-PL')} neuronów</span></div><div class="ai-usage-track"><i style="width:${Math.min(100, usage.neurons / AI_FREE_DAILY_NEURONS * 100)}%"></i></div><small>To tylko lokalny szacunek tej przeglądarki, nie dokładny licznik ani licznik całego konta Cloudflare. Pozostało tu ok. ${remaining.toLocaleString('pl-PL')} neuronów; rozbudowane pytania: ${questionCountText} w wybranym modelu (przy ok. ${typicalQuestion} neuronach na odpowiedź). Rzeczywisty koszt zależy od długości rozmowy i odpowiedzi. Limit odnawia się o północy UTC.</small></div>
@@ -4642,8 +4646,9 @@ function screenAsystent() {
   <div class="ai-chat" aria-live="polite">${messages}${aiChat.busy ? '<div class="ai-message from-ai"><b>Asystent</b><div>Myślę…</div></div>' : ''}</div>
   ${pending}
   ${aiChat.error ? `<div class="warn" role="alert">${esc(aiChat.error)}</div>` : ''}
-  <div class="card ai-composer"><label for="aiUserMessage">Twoja wiadomość</label><textarea id="aiUserMessage" placeholder="Opisz, co zjadłeś (i ile), albo napisz, co dodać…" ${!user || aiChat.busy ? 'disabled' : ''}></textarea>
-    <div class="row ai-actions"><button type="button" class="pri" data-act="aiSend" ${!user || aiChat.busy ? 'disabled' : ''}>${aiChat.busy ? 'Czekaj…' : 'Wyślij do asystenta'}</button><button type="button" data-act="aiClear" ${aiChat.busy || !aiChat.messages.length ? 'disabled' : ''}>Wyczyść rozmowę</button></div></div>
+  <div class="card ai-composer"><label for="aiUserMessage">Twoja wiadomość</label><textarea id="aiUserMessage" placeholder="Napisz pytanie do asystenta; możesz też dołączyć plik tekstowy…" ${!user || aiChat.busy ? 'disabled' : ''}></textarea>
+    <div class="ai-attachment-tools"><input type="file" id="aiAttachmentFile" data-chg="aiAttachmentFile" style="display:none"><button type="button" data-act="aiAttachmentPick" ${!user || aiChat.busy ? 'disabled' : ''}>📎 Dołącz plik tekstowy</button><small class="hint">Do 24 KB na jedno wysłanie. Plik trafi do Cloudflare AI dopiero po kliknięciu „Wyślij do asystenta”.</small>${attachmentPanel}</div>
+    <div class="row ai-actions"><button type="button" class="pri" data-act="aiSend" ${!user || aiChat.busy ? 'disabled' : ''}>${aiChat.busy ? 'Czekaj…' : 'Wyślij do asystenta'}</button><button type="button" data-act="aiClear" ${aiChat.busy || (!aiChat.messages.length && !aiChat.attachment) ? 'disabled' : ''}>Wyczyść rozmowę</button></div></div>
   <button type="button" class="link ai-back" data-act="go" data-to="dzis">← Wróć do Dziś</button>`;
 }
 
@@ -4664,37 +4669,131 @@ function screenMotywacja() {
   <button type="button" class="full pri motivation-back" data-act="motivationBack">← Wróć do aplikacji</button>`;
 }
 
+function aiRenderPreservingComposer(draft = (document.getElementById('aiUserMessage') || {}).value || '') {
+  render();
+  const input = document.getElementById('aiUserMessage');
+  if (input && !aiChat.busy) input.value = String(draft || '');
+}
+function aiAttachmentRequestMessage(attachment) {
+  const name = String(attachment && attachment.name || 'plik.txt').replace(/[\u0000-\u001F\u007F]/g, '_').slice(0, 180);
+  const text = String(attachment && attachment.text || '');
+  return `Załączony plik tekstowy: ${name}. Poniżej znajduje się jego treść jako materiał źródłowy.\n--- POCZĄTEK TREŚCI PLIKU ---\n${text}\n--- KONIEC TREŚCI PLIKU ---`;
+}
+async function aiReadTextFile(file) {
+  if (typeof file.arrayBuffer === 'function') {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes[0] === 0xFF && bytes[1] === 0xFE) return new TextDecoder('utf-16le').decode(bytes.subarray(2));
+    if (bytes[0] === 0xFE && bytes[1] === 0xFF) return new TextDecoder('utf-16be').decode(bytes.subarray(2));
+    const start = bytes[0] === 0xEF && bytes[1] === 0xBB && bytes[2] === 0xBF ? 3 : 0;
+    return new TextDecoder('utf-8').decode(bytes.subarray(start));
+  }
+  if (typeof file.text === 'function') return file.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('Nie udało się odczytać pliku.'));
+    reader.readAsText(file);
+  });
+}
+async function aiReadTextAttachment(input) {
+  const file = input && input.files && input.files[0];
+  if (input) input.value = '';
+  if (!file) return;
+  const fileName = String(file.name || 'zalacznik.txt').replace(/[\u0000-\u001F\u007F]/g, '_').slice(0, 180);
+  const type = String(file.type || '').toLowerCase().split(';')[0].trim();
+  if (/^(?:image|audio|video|font)\//.test(type) || /^application\/(?:pdf|zip|gzip|x-7z-compressed|x-rar-compressed|x-tar|msword|vnd\.openxmlformats-officedocument)/.test(type)) {
+    aiChat.attachment = null;
+    aiChat.error = 'Wybrany plik nie jest plikiem tekstowym. Wybierz tekst, np. .txt, .md, .csv, .json lub plik z kodem.';
+    aiRenderPreservingComposer();
+    return;
+  }
+  const size = Number(file.size);
+  if (Number.isFinite(size) && size > AI_ASSISTANT_FILE_MAX_READ_BYTES) {
+    aiChat.attachment = null;
+    aiChat.error = `Plik przekracza limit ${AI_ASSISTANT_FILE_MAX_READ_BYTES.toLocaleString('pl-PL')} B.`;
+    aiRenderPreservingComposer();
+    return;
+  }
+  try {
+    const text = await aiReadTextFile(file);
+    const cleanText = String(text || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const bytes = new TextEncoder().encode(cleanText).byteLength;
+    if (!cleanText.trim()) throw new Error('Plik jest pusty.');
+    if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(cleanText)) throw new Error('Wybrany plik zawiera dane binarne, a nie zwykły tekst.');
+    if (bytes > AI_ASSISTANT_FILE_MAX_READ_BYTES) throw new Error(`Plik przekracza limit ${AI_ASSISTANT_FILE_MAX_READ_BYTES.toLocaleString('pl-PL')} B.`);
+    aiChat.attachment = { name: fileName, text: cleanText, bytes };
+    aiChat.error = bytes > AI_ASSISTANT_FILE_MAX_BYTES
+      ? `Plik ma ${bytes.toLocaleString('pl-PL')} B. Skróć go w podglądzie do ${AI_ASSISTANT_FILE_MAX_BYTES.toLocaleString('pl-PL')} B albo wybierz krótszy fragment.`
+      : '';
+  } catch (error) {
+    aiChat.attachment = null;
+    aiChat.error = error && error.message ? error.message : 'Nie udało się odczytać pliku.';
+  }
+  aiRenderPreservingComposer();
+}
+function aiAttachmentApplyText() {
+  const attachment = aiChat.attachment, input = document.getElementById('aiAttachmentText');
+  if (!attachment || !input || aiChat.busy) return;
+  const text = String(input.value || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (!text.trim()) { aiChat.error = 'Tekst załącznika nie może być pusty.'; aiRenderPreservingComposer(); return; }
+  if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/.test(text)) { aiChat.error = 'Tekst załącznika zawiera niedozwolone znaki sterujące.'; aiRenderPreservingComposer(); return; }
+  const bytes = new TextEncoder().encode(text).byteLength;
+  if (bytes > AI_ASSISTANT_FILE_MAX_READ_BYTES) { aiChat.error = `Tekst przekracza limit ${AI_ASSISTANT_FILE_MAX_READ_BYTES.toLocaleString('pl-PL')} B.`; aiRenderPreservingComposer(); return; }
+  aiChat.attachment = { ...attachment, text, bytes };
+  aiChat.error = bytes > AI_ASSISTANT_FILE_MAX_BYTES
+    ? `Tekst ma ${bytes.toLocaleString('pl-PL')} B. Skróć go do ${AI_ASSISTANT_FILE_MAX_BYTES.toLocaleString('pl-PL')} B, aby wysłać go do AI.`
+    : '';
+  aiRenderPreservingComposer();
+}
 async function aiSendMessage(text) {
   if (aiChat.busy) return;
-  const message = String(text || '').trim();
+  const attachment = aiChat.attachment;
+  let message = String(text || '').trim();
+  if (!message && attachment) message = 'Przeanalizuj załączony plik i krótko podsumuj najważniejsze informacje.';
   if (!message) return;
+  if (attachment && attachment.bytes > AI_ASSISTANT_FILE_MAX_BYTES) {
+    aiChat.error = `Skróć plik do ${AI_ASSISTANT_FILE_MAX_BYTES.toLocaleString('pl-PL')} B przed wysłaniem.`;
+    aiRenderPreservingComposer();
+    return;
+  }
   const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
   if (!user || typeof user.getIdToken !== 'function') {
     aiChat.error = 'Zaloguj się do synchronizacji Firebase w Ustawieniach, aby użyć asystenta.';
-    render();
+    aiRenderPreservingComposer();
     return;
   }
-  aiChat.messages.push({ role: 'user', content: message.slice(0, 4000) });
+  const userMessage = { role: 'user', content: message.slice(0, 4000) };
+  if (attachment) userMessage.attachmentName = attachment.name;
+  aiChat.messages.push(userMessage);
   aiChat.error = '';
   aiChat.busy = true;
+  if (attachment) aiChat.attachment = null;
   render();
   try {
     const token = await user.getIdToken();
-    const payload = { model: aiChat.model, messages: aiRequestMessages(), context: aiContext(aiChat.reviewAreas) };
+    const context = aiContext(aiChat.reviewAreas);
+    if (attachment) context.assistantAttachment = { mode: 'text_file', fileName: attachment.name, byteLength: attachment.bytes };
+    const payload = { model: aiChat.model, messages: aiRequestMessages(!!attachment), context };
+    if (attachment) payload.messages.push({ role: 'user', content: aiAttachmentRequestMessage(attachment) });
     const encoder = new TextEncoder();
     let requestBody = JSON.stringify(payload);
-    while (encoder.encode(requestBody).byteLength > 36_000 && payload.messages.length > 1) {
+    const minMessages = attachment ? 2 : 1;
+    while (encoder.encode(requestBody).byteLength > 36_000 && payload.messages.length > minMessages) {
       payload.messages.shift();
       requestBody = JSON.stringify(payload);
     }
     if (encoder.encode(requestBody).byteLength > 36_000) {
-      const context = payload.context;
-      payload.context = context.interview
-        ? { selectedDate: context.selectedDate, timezone: context.timezone, interview: context.interview, areaData: {} }
-        : { selectedDate: context.selectedDate, timezone: context.timezone, evening: { rating: context.evening.rating, minimumDone: context.evening.minimumDone } };
+      const currentContext = payload.context;
+      const attachmentMetadata = currentContext.assistantAttachment;
+      payload.context = currentContext.interview
+        ? { selectedDate: currentContext.selectedDate, timezone: currentContext.timezone, interview: currentContext.interview, areaData: {} }
+        : { selectedDate: currentContext.selectedDate, timezone: currentContext.timezone, evening: { rating: currentContext.evening.rating, minimumDone: currentContext.evening.minimumDone } };
+      if (attachmentMetadata) payload.context.assistantAttachment = attachmentMetadata;
       requestBody = JSON.stringify(payload);
     }
-    if (encoder.encode(requestBody).byteLength > 36_000) throw new Error('Wiadomość jest za duża dla usługi AI. Skróć ją i spróbuj ponownie.');
+    if (encoder.encode(requestBody).byteLength > 36_000) throw new Error(attachment
+      ? 'Plik i wiadomość przekraczają bezpieczny limit AI. Skróć załącznik i spróbuj ponownie.'
+      : 'Wiadomość jest za duża dla usługi AI. Skróć ją i spróbuj ponownie.');
     const response = await fetch(`${AI_WORKER_URL}/v1/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -4713,6 +4812,7 @@ async function aiSendMessage(text) {
     }
     aiRecordUsage(result.usage);
   } catch (error) {
+    if (attachment) aiChat.attachment = attachment;
     aiChat.error = error && error.message ? error.message : 'Nie udało się połączyć z asystentem.';
   } finally {
     aiChat.busy = false;
@@ -4721,6 +4821,11 @@ async function aiSendMessage(text) {
 }
 function aiStartReview(selectedAreas = aiChat.reviewSelection) {
   if (aiChat.busy) return;
+  if (aiChat.attachment) {
+    aiChat.error = 'Wyślij albo usuń załącznik przed rozpoczęciem wywiadu dnia.';
+    aiRenderPreservingComposer();
+    return;
+  }
   const selected = AI_REVIEW_AREAS.filter(area => Array.isArray(selectedAreas) && selectedAreas.includes(area.id)).map(area => area.id);
   if (!selected.length) {
     aiChat.error = 'Zaznacz co najmniej jeden obszar, który chcesz omówić.';
@@ -4737,15 +4842,29 @@ function aiStartReview(selectedAreas = aiChat.reviewSelection) {
 }
 function aiSendFromComposer() {
   const input = document.getElementById('aiUserMessage');
-  if (!input) return;
+  if (!input || aiChat.busy) return;
   const value = input.value;
+  const attachment = aiChat.attachment;
+  if (!String(value || '').trim() && !attachment) return;
+  if (attachment && attachment.bytes > AI_ASSISTANT_FILE_MAX_BYTES) {
+    aiChat.error = `Skróć plik do ${AI_ASSISTANT_FILE_MAX_BYTES.toLocaleString('pl-PL')} B przed wysłaniem.`;
+    aiRenderPreservingComposer(value);
+    return;
+  }
+  const user = window.FB && window.FB.auth && window.FB.auth.currentUser;
+  if (!user || typeof user.getIdToken !== 'function') {
+    aiChat.error = 'Zaloguj się do synchronizacji Firebase w Ustawieniach, aby użyć asystenta.';
+    aiRenderPreservingComposer(value);
+    return;
+  }
   input.value = '';
   aiSendMessage(value);
 }
-function aiRequestMessages() {
+function aiRequestMessages(addAttachmentMessage = false) {
   let remaining = 18_000;
   const selected = [];
-  for (const message of aiChat.messages.slice(-14).reverse()) {
+  const maxMessages = addAttachmentMessage ? 13 : 14;
+  for (const message of aiChat.messages.slice(-maxMessages).reverse()) {
     if (!message || !['user', 'assistant'].includes(message.role) || remaining <= 0) continue;
     const content = String(message.content || '').slice(0, Math.min(4_000, remaining));
     if (!content) continue;
@@ -5266,12 +5385,15 @@ const ACT = {
     save(); render();
   },
   aiStartReview: () => aiStartReview(),
+  aiAttachmentPick: () => { const input = document.getElementById('aiAttachmentFile'); if (input && !aiChat.busy) input.click(); },
+  aiAttachmentRemove: () => { if (aiChat.busy) return; aiChat.attachment = null; aiChat.error = ''; aiRenderPreservingComposer(); },
+  aiAttachmentApplyText: () => aiAttachmentApplyText(),
   aiSend: () => aiSendFromComposer(),
   aiApply: () => aiApplyPending(),
   aiDiscard: () => { aiChat.pendingActions = []; render(); },
   aiClear: () => {
     if (!confirm('Wyczyścić tę rozmowę? Niezastosowane propozycje też zostaną odrzucone.')) return;
-    aiChat.messages = []; aiChat.pendingActions = []; aiChat.error = ''; aiChat.reviewSelection = []; aiChat.reviewAreas = null; render();
+    aiChat.messages = []; aiChat.pendingActions = []; aiChat.error = ''; aiChat.reviewSelection = []; aiChat.reviewAreas = null; aiChat.attachment = null; render();
   },
   motivation: () => {
     if (state.screen !== 'motywacja') state.motivationReturnScreen = state.screen;
@@ -5786,6 +5908,7 @@ const CHG = {
     state.agentNotesProfileId = profile.id; state.agentProfileEditor = null; state.agentNoteEditor = null; render();
   },
   agentNotesImportFile: el => agentNotesReadFile(el),
+  aiAttachmentFile: el => aiReadTextAttachment(el),
   agentNotesImportText: el => {
     const draft = state.agentNotesImport;
     if (!draft) return;
