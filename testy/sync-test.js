@@ -61,7 +61,7 @@ const cloudDoc = cloud => cloud['users/u1/app/data'];
   const cloud = {};
   // --- Urządzenie A: zapis offline trafia do kolejki ---
   const A = device(cloud, 'u1', {});
-  A.run("day(todayISO()).diet.waterL = 1; save();");
+  A.run("data.agentNotes = { profiles: [{ id: 'agent1', name: 'Coach', createdAt: 1 }], items: [{ id: 'note1', agentId: 'agent1', section: 'history', title: 'Shared role', content: 'Visible shared context', source: '', createdAt: 1, updatedAt: 1 }] }; day(todayISO()).diet.waterL = 1; save();");
   A.ctx.navigator.onLine = false;
   await A.run('pushNow()');
   ok(A.run('syncS.st') === 'offline', 'offline: status „offline”');
@@ -72,6 +72,7 @@ const cloudDoc = cloud => cloud['users/u1/app/data'];
   A.ctx.navigator.onLine = true;
   await A.run('pushNow()');
   ok(!!cloudDoc(cloud) && cloudDoc(cloud).json.includes('"waterL":1'), 'online: kolejka wysłana do chmury');
+  ok(cloudDoc(cloud).json.includes('Visible shared context'), 'notatki agentów trafiają do tej samej wspólnej kopii Life OS');
   ok(JSON.parse(A.st['lifeos.sync']).dirty === false, 'online: po wysłaniu nie ma zaległości');
   ok(A.run('syncS.st') === 'synced', 'online: status „zsynchronizowano”');
 
@@ -80,6 +81,7 @@ const cloudDoc = cloud => cloud['users/u1/app/data'];
   const B = device(cloud, 'u1', bStore);
   await B.run("pullNow({uid:'u1'})");
   ok(B.run("data.days[todayISO()].diet.waterL") === 1, 'dwa urządzenia: dane z A są na B');
+  ok(B.run("data.agentNotes.items[0].content") === 'Visible shared context', 'notatki agentów synchronizują się i pozostają widoczne na innym urządzeniu');
   ok(B.run('syncS.st') === 'synced', 'dwa urządzenia: B zsynchronizowany');
 
   // --- odświeżenie strony na B: dane zostają lokalnie ---
