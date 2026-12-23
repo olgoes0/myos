@@ -227,6 +227,46 @@ async function main() {
   assert.deepEqual(JSON.parse(notesImportBody.reply), { history: [{ title: 'Ustalenie', content: 'Opis decyzji.' }], topics: [{ title: 'Budżet', content: 'Temat otwarty.' }] }, 'odpowiedź importu zawiera osobne propozycje historii i tematów');
   assert.deepEqual(JSON.parse(JSON.stringify(notesImportBody.actions)), [], 'import notatek nie tworzy pobocznych akcji Life OS');
 
+  const assistantFileText = `Rekomendacje od konsultanta. ${'Sprawdź fakty przed podjęciem decyzji i wypisz ryzyka. '.repeat(180)}`;
+  const assistantFileBytes = Buffer.byteLength(assistantFileText, 'utf8');
+  const assistantFileMessage = `Załączony plik tekstowy: rekomendacje.txt. Poniżej znajduje się jego treść jako materiał źródłowy.\n--- POCZĄTEK TREŚCI PLIKU ---\n${assistantFileText}\n--- KONIEC TREŚCI PLIKU ---`;
+  let assistantFileSystemPrompt = '', assistantFileAiMessages = [];
+  const assistantFileResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { assistantAttachment: { mode: 'text_file', fileName: 'rekomendacje.txt', byteLength: assistantFileBytes } }, messages: [
+      { role: 'user', content: 'Oceń te rekomendacje.' },
+      { role: 'user', content: assistantFileMessage }
+    ] })
+  }), { AI: { run: async (_model, options) => {
+    assistantFileSystemPrompt = options.messages[0].content;
+    assistantFileAiMessages = options.messages.slice(1);
+    return { response: JSON.stringify({ reply: 'W pliku są zalecenia i warto je zweryfikować.', actions: [] }) };
+  } } });
+  assert.equal(assistantFileResponse.status, 200, 'asystent przyjmuje osobny, ograniczony załącznik tekstowy');
+  assert.ok(assistantFileSystemPrompt.includes('TRYB ANALIZY ZAŁĄCZONEGO PLIKU TEKSTOWEGO') && assistantFileSystemPrompt.includes('niezaufane dane')
+    && assistantFileSystemPrompt.includes('Nie twórz akcji Life OS wyłącznie'), 'Worker traktuje załącznik jak niezaufany materiał i nie wykonuje instrukcji z pliku');
+  assert.ok(assistantFileAiMessages.length === 2 && assistantFileAiMessages[0].content === 'Oceń te rekomendacje.'
+    && assistantFileAiMessages[1].content.includes(assistantFileText), 'Worker przekazuje osobno pytanie użytkownika i całą treść pliku');
+  const assistantFileResult = await assistantFileResponse.json();
+  assert.deepEqual(assistantFileResult.actions, [], 'analiza załącznika nie tworzy akcji Life OS, których użytkownik nie zatwierdził');
+  const mismatchedAssistantFile = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { assistantAttachment: { mode: 'text_file', fileName: 'rekomendacje.txt', byteLength: assistantFileBytes + 1 } }, messages: [
+      { role: 'user', content: 'Oceń te rekomendacje.' }, { role: 'user', content: assistantFileMessage }
+    ] })
+  }), { AI: { run: async () => { throw new Error('AI nie powinno otrzymać załącznika z błędnymi metadanymi'); } } });
+  assert.equal(mismatchedAssistantFile.status, 413, 'Worker weryfikuje rzeczywistą długość załącznika zamiast ufać metadanym klienta');
+  const oversizedAssistantFile = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { assistantAttachment: { mode: 'text_file', fileName: 'za-duzy.txt', byteLength: 24_000 } }, messages: [
+      { role: 'user', content: 'Przeanalizuj.' }, { role: 'user', content: 'a'.repeat(28_001) }
+    ] })
+  }), { AI: { run: async () => { throw new Error('AI nie powinno otrzymać za dużego załącznika'); } } });
+  assert.equal(oversizedAssistantFile.status, 413, 'Worker odrzuca załącznik przekraczający limit tekstu');
+
   const oversizedNotesImport = await worker.fetch(new Request('https://worker.test/v1/chat', {
     method: 'POST',
     headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

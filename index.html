@@ -686,6 +686,16 @@ main.shot-map-view{max-width:none}
 .ai-pending li{margin:7px 0;overflow-wrap:anywhere}
 .ai-actions{flex-wrap:wrap}
 .ai-composer textarea{min-height:88px}
+.ai-attachment-tools{display:grid;gap:8px;margin-top:10px}
+.ai-attachment-box{display:grid;gap:8px;padding:10px;border:1px dashed var(--line);border-radius:12px;background:color-mix(in srgb,var(--acc) 4%,var(--card))}
+.ai-attachment-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ai-attachment-header b{overflow-wrap:anywhere}
+.ai-attachment-header span{color:var(--mut);font-size:12px}
+.ai-attachment-header button{margin-left:auto}
+.ai-attachment-box details summary{cursor:pointer;color:var(--acc)}
+.ai-attachment-box textarea{min-height:140px;margin-top:8px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.ai-attachment-preview{max-height:260px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px}
+.ai-attachment-tag{display:block;margin-top:5px;font-size:11px;opacity:.88}
 .agent-notes-intro{border-color:color-mix(in srgb,var(--acc) 38%,var(--line))}
 .agent-notes-intro>b{display:block;margin-bottom:3px}
 .agent-notes-profiles{padding:16px}
@@ -883,7 +893,7 @@ try {
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-agent-notes-1" defer></script>
+<script src="app.js?v=20261121-assistant-files-1" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>
