@@ -37,7 +37,7 @@ const context = {
 const alerts = [];
 vm.createContext(context);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.T={data:()=>data,DEFAULTS,load,ACT,CHG,state,screenCele,longGoalHorizonDeadline,compareLongGoals,normalizeLongTermGoals};', context);
+  '\n;globalThis.T={data:()=>data,DEFAULTS,load,ACT,CHG,state,screenCele,screenDzis,screenTydzien,blocksFor,openGoalPlanStep,addDays,mondayOf,longGoalHorizonDeadline,compareLongGoals,normalizeLongTermGoals};', context);
 const T = context.T;
 const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
 const appSource = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
@@ -145,7 +145,36 @@ assert(edited.name === 'Pobiec półmaraton' && edited.description === 'Start je
 
 T.ACT.longGoalDelete({ dataset: { id: created.id } });
 assert(!T.data().longTermGoals.some(goal => goal.id === created.id), 'cel można usunąć bez ruszania pozostałych kolekcji');
+
+T.state.screen = 'dzis';
+const planWeekStart = T.mondayOf(today), planWeekEnd = T.addDays(planWeekStart, 6);
+const planDate = today < planWeekEnd ? T.addDays(today, 1) : today;
+T.data().longTermGoals.push({ id: 'goal-not-active', name: 'Cel nieaktywny', status: 'planned', steps: [] });
+T.openGoalPlanStep(today, existingGoal.id);
+const planForm = elements.sheetBox.innerHTML;
+assert(planForm.includes('Aktywny cel') && planForm.includes(existingGoal.name) && !planForm.includes('Cel nieaktywny')
+  && planForm.includes(`min="${planWeekStart}" max="${planWeekEnd}"`), 'plan kroku pozwala wybrać tylko aktywny cel i dzień z bieżącego tygodnia');
+T.data().longTermGoals = T.data().longTermGoals.filter(goal => goal.id !== 'goal-not-active');
+values.goalPlanStepGoal = { value: existingGoal.id };
+values.goalPlanStepText = { value: 'Przygotować listę projektów' };
+values.goalPlanStepDate = { value: planDate };
+T.ACT.goalPlanStepAdd({ dataset: { weekStart: planWeekStart, returnScreen: 'dzis' } });
+const persistedGoal = T.data().longTermGoals.find(goal => goal.id === existingGoal.id);
+const scheduledStep = persistedGoal.steps.find(step => step.planDate === planDate);
+const scheduledBlock = T.blocksFor(planDate).find(block => block.kind === 'g' && block.goalStepId === (scheduledStep && scheduledStep.id));
+assert(scheduledStep && scheduledStep.text === 'Przygotować listę projektów' && scheduledBlock && scheduledBlock.goalName === existingGoal.name,
+  'krok zostaje zapisany przy celu i trafia do planu jako powiązany element');
+assert(T.screenDzis().includes('Przygotować listę projektów') && T.screenDzis().includes(`Cel: ${existingGoal.name}`), 'plan dnia pokazuje nazwę celu, do którego prowadzi krok');
+assert(T.screenTydzien().includes('Przygotować listę projektów') && T.screenTydzien().includes(`Cel: ${existingGoal.name}`), 'plan tygodnia pokazuje krok i powiązany cel');
+T.ACT.blockToggle({ dataset: { s: planDate, k: 'g', id: scheduledStep.id } });
+assert(scheduledStep.done && T.blocksFor(planDate).find(block => block.kind === 'g' && block.id === scheduledStep.id).done,
+  'odhaczenie kroku w planie aktualizuje postęp tego samego kroku w celu');
+T.ACT.goalPlanStepEdit({ dataset: { goalId: existingGoal.id, stepId: scheduledStep.id } });
+assert(T.state.screen === 'cele' && T.screenCele().includes('longGoalStepEditPlanDate') && T.screenCele().includes(planDate), 'krok z planu można otworzyć i edytować w zakładce Cele');
+T.ACT.longGoalStepCancel();
 const saved = JSON.parse(store['lifeos.v1']);
+assert(saved.longTermGoals.some(goal => goal.id === existingGoal.id && goal.steps.some(step => step.planDate === planDate)), 'data planu kroku zapisuje się razem z celem');
+assert(T.load().longTermGoals.some(goal => goal.id === existingGoal.id && goal.steps.some(step => step.planDate === planDate)), 'zaplanowany dzień kroku pozostaje po ponownym wczytaniu danych');
 assert(saved.days[today].goals[0].id === 'daily-goal-1' && saved.workouts[0].id === existingWorkout.id, 'trwały zapis nadal zawiera oryginalne cele dnia i treningi');
 
 const withoutLongTermGoals = JSON.parse(JSON.stringify({ v: 7, template: [], days: { [today]: { goals: originalGoals } }, workouts: [existingWorkout], sessions: [] }));

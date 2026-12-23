@@ -81,11 +81,33 @@ h1+.sub{color:var(--mut);margin:0 2px 16px;font-size:15px}
 .hero-live{background:linear-gradient(135deg,var(--hero-a),var(--card) 80%);border:1px solid var(--line2);border-radius:var(--r);padding:16px 18px;margin-bottom:14px;box-shadow:0 2px 6px -2px var(--shadow)}
 .category-add-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .category-add-actions button{min-height:42px;padding:8px 10px;font-size:13.5px;line-height:1.25}
-.manual-day-wrap{margin:8px 0 18px}
-.manual-day-wrap .hint{margin:6px 2px}
-.day-complete{width:100%;min-height:40px;padding:8px 10px;margin:0 0 6px;border-radius:12px;font-size:13.5px}
-.day-complete.is-manual,.day-complete.is-done{background:linear-gradient(135deg,var(--ok-soft),color-mix(in srgb,var(--ok-soft) 76%,var(--card)));border-color:color-mix(in srgb,var(--ok) 74%,var(--line));color:var(--ok);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ok) 14%,transparent),0 3px 12px -9px var(--ok)}
-.day-complete:disabled{opacity:.85;cursor:default}
+.day-pass-link{width:100%;min-height:38px;padding:7px 8px;margin:0 0 6px;border-radius:12px;font-size:12px;line-height:1.25}
+.day-pass-link.is-done{background:linear-gradient(135deg,var(--ok-soft),color-mix(in srgb,var(--ok-soft) 76%,var(--card)));border-color:color-mix(in srgb,var(--ok) 74%,var(--line));color:var(--ok)}
+.day-pass-link.is-rest{background:color-mix(in srgb,var(--chip-bg) 70%,var(--card));border-color:var(--line2);color:var(--mut)}
+.day-pass-link:disabled{opacity:.85;cursor:default}
+.pass-card{scroll-margin-top:88px}
+.pass-status-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:15px}
+.pass-status-badge{display:inline-flex;align-items:center;min-height:30px;padding:5px 10px;border:1px solid var(--line);border-radius:999px;background:var(--chip-bg);font-size:12px;font-weight:800;color:var(--txt)}
+.pass-status-badge.is-plan,.pass-status-badge.is-rescue,.pass-status-badge.is-done{border-color:color-mix(in srgb,var(--ok) 70%,var(--line));background:var(--ok-soft);color:var(--ok)}
+.pass-status-badge.is-rest{color:var(--mut)}
+.pass-status-message{min-width:0;flex:1 1 240px;color:var(--mut);font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.pass-step-block{padding:14px 0;border-top:1px solid var(--line)}
+.pass-status-line+.pass-step-block{padding-top:0;border-top:0}
+.pass-step-block>label:first-child{margin-top:0;font-weight:800}
+.pass-custom-step{margin-top:8px}
+.pass-selected-step{display:flex;flex-direction:column;gap:2px;margin:8px 0;padding:10px 12px;border-radius:13px;background:var(--chip-bg);overflow-wrap:anywhere}
+.pass-selected-step small{font-size:11px;color:var(--mut)}
+.pass-selected-step b{font-size:14px}
+.pass-confirm{display:flex;align-items:center;gap:10px;margin:12px 0 0!important;padding:11px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card2);cursor:pointer}
+.pass-confirm>input{width:20px;height:20px;flex:0 0 20px;margin:0;accent-color:var(--ok)}
+.pass-confirm>span{display:flex;flex-direction:column;gap:2px}
+.pass-confirm b{font-size:14px}
+.pass-confirm small{color:var(--mut);font-size:12px;font-weight:500}
+.pass-confirm.is-done{border-color:var(--ok);background:var(--ok-soft);color:var(--ok)}
+.pass-rescue-block .hint,.pass-rest-block .hint{margin:7px 0 0}
+.pass-rest-block{padding-top:14px;border-top:1px solid var(--line)}
+.pass-rest-button{width:100%;min-height:46px}
+.pass-rest-button.is-active{border-color:var(--line2);background:var(--chip-bg);color:var(--txt)}
 .day-rating-row{display:flex;align-items:center;gap:10px}
 .day-rating-row input{width:100px;max-width:100px;flex:0 0 100px;text-align:center;font-size:20px;font-weight:800}
 .day-rating-row .mut{flex:1}
@@ -296,6 +318,9 @@ button.food-star.is-fav{color:var(--acc);background:color-mix(in srgb,var(--acc)
 .blk.done{opacity:.65}
 .blk select{width:auto;min-width:76px;flex:0 0 auto;min-height:40px;padding:6px 26px 6px 10px;font-size:14px}
 .blk .meta{color:var(--mut);font-size:13px;font-weight:600}
+.goal-plan-label{display:inline-block;max-width:100%;margin-top:4px;padding:3px 7px;border-radius:8px;background:var(--chip-bg);color:var(--chip-txt);font-size:12px;font-weight:750;line-height:1.25;overflow-wrap:anywhere}
+.goal-plan-add{margin-top:6px;min-height:40px;padding:8px 10px;font-size:13px;line-height:1.2}
+.long-goal-step-plan{color:var(--acc);font-weight:750}
 
 /* ============ TYDZIEŃ ============ */
 .wk{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:14px;
@@ -486,7 +511,7 @@ button.pri{background:linear-gradient(115deg,var(--acc),var(--acc2));box-shadow:
 .day-jumps button{flex:1 0 auto;display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:6px 11px;border-radius:13px;
   background:color-mix(in srgb,var(--card) 86%,var(--acc2) 14%);border-color:var(--line);font-size:12px;color:var(--txt);box-shadow:0 3px 10px -8px var(--shadow)}
 .day-jumps button span{color:var(--acc);font-size:10px;font-weight:900}
-#goalsSection,#minimumSection,#planSection,#eveningSection{scroll-margin-top:88px}
+#passSection,#goalsSection,#minimumSection,#planSection,#eveningSection{scroll-margin-top:88px}
 .week-progress-label{display:flex;justify-content:space-between;align-items:center;margin:0 2px;color:var(--mut);font-size:12px;font-weight:750}
 .week-progress-label b{font-size:15px;color:var(--acc)}
 .week-progress-track{height:8px;margin:5px 0 17px;border-radius:99px;background:var(--card2);overflow:hidden}
@@ -661,8 +686,56 @@ main.shot-map-view{max-width:none}
 .ai-pending li{margin:7px 0;overflow-wrap:anywhere}
 .ai-actions{flex-wrap:wrap}
 .ai-composer textarea{min-height:88px}
+.agent-notes-intro{border-color:color-mix(in srgb,var(--acc) 38%,var(--line))}
+.agent-notes-intro>b{display:block;margin-bottom:3px}
+.agent-notes-profiles{padding:16px}
+.agent-notes-profile-select{display:grid;grid-template-columns:minmax(180px,1fr) auto;align-items:end;gap:12px}
+.agent-notes-profile-actions{flex-wrap:wrap}
+.agent-notes-import-actions{flex-wrap:wrap;margin:8px 0 14px}
+.agent-notes-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start}
+.agent-note-column{min-width:0;margin:0;padding:16px}
+.agent-note-column-head{align-items:center;margin:0 0 12px}
+.agent-note-column-head>div{min-width:0}
+.agent-note-column-head h2{margin:0 0 3px;color:var(--txt);font-size:16px;letter-spacing:0;text-transform:none}
+.agent-note-column-head small{color:var(--mut);font-size:12px}
+.agent-note-empty{padding:12px;border:1px dashed var(--line2);border-radius:13px;color:var(--mut);font-size:13px;line-height:1.4}
+.agent-note-card{min-width:0;margin:9px 0;padding:13px;border:1px solid var(--line);border-radius:15px;background:var(--card2);overflow-wrap:anywhere}
+.agent-note-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.agent-note-card h3{min-width:0;margin:0;font-size:15px;line-height:1.35;overflow-wrap:anywhere}
+.agent-note-card-head small,.agent-note-source,.agent-note-owner{flex:0 0 auto;color:var(--mut);font-size:11px}
+.agent-note-content{margin-top:7px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45}
+.agent-note-source{display:block;margin-top:8px}
+.agent-note-actions{gap:7px;margin-top:11px}
+.agent-note-actions button{min-height:36px;padding:6px 10px;font-size:12px}
+.agent-note-editor{margin-top:12px;padding:13px;border:1px solid var(--line2);border-radius:15px;background:var(--card)}
+.agent-note-editor label{margin-top:9px}
+.agent-note-editor textarea{min-height:120px}
+.agent-note-editor .hint{font-size:12px}
+.agent-profile-editor{margin:12px 0 0}
+.agent-note-context summary{display:flex;justify-content:space-between;align-items:center;gap:10px;overflow-wrap:anywhere}
+.agent-note-context summary small{font-weight:500}
+.agent-note-context-card h3{margin:4px 0 0}
+.agent-note-context-card>button{margin-top:10px}
+.agent-notes-import{border-color:color-mix(in srgb,var(--acc2) 45%,var(--line))}
+.agent-notes-import-head{align-items:flex-start;margin:0 0 8px}
+.agent-notes-import-head>div{min-width:0}
+.agent-notes-import-head h2{margin:0 0 3px;color:var(--txt);font-size:16px;letter-spacing:0;text-transform:none;overflow-wrap:anywhere}
+.agent-notes-import-head small{color:var(--mut);font-size:12px}
+.agent-note-source-preview{margin:10px 0;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--card2)}
+.agent-note-source-preview summary{cursor:pointer;font-weight:750}
+.agent-note-source-preview textarea{display:block;width:100%;min-height:180px;margin-top:10px;font-size:12px;white-space:pre-wrap}
+.agent-notes-progress{padding:12px;border:1px solid var(--line);border-radius:13px;background:var(--card2);font-weight:750}
+.agent-note-proposal-board{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}
+.agent-note-proposal-section{min-width:0}
+.agent-note-proposal-section>.sec{margin:12px 0 8px}
+.agent-note-proposal-section>.sec h3{margin:0;font-size:13px}
+.agent-note-proposal{margin:8px 0;padding:12px;border:1px solid var(--line);border-radius:14px;background:var(--card2)}
+.agent-note-proposal label{margin-top:6px}
+.agent-note-proposal textarea{min-height:90px}
+.agent-note-proposal>button{margin-top:7px;font-size:12px}
 .ai-back{margin:2px 4px}
-@media(max-width:520px){.ai-controls{grid-template-columns:1fr;gap:10px}.ai-message{max-width:97%}.ai-actions>*{flex:1 1 140px}}
+@media(max-width:760px){.agent-notes-board,.agent-note-proposal-board{grid-template-columns:1fr}}
+@media(max-width:520px){.ai-controls{grid-template-columns:1fr;gap:10px}.ai-message{max-width:97%}.ai-actions>*{flex:1 1 140px}.agent-notes-profile-select{grid-template-columns:1fr}.agent-notes-profile-actions{width:100%}.agent-notes-profile-actions>*{flex:1 1 130px}.agent-notes-import-head{flex-wrap:wrap}.agent-note-card-head{flex-direction:column;gap:3px}}
 @media(max-width:520px){.drill-card-actions{flex-wrap:wrap}.drill-card-actions button{min-width:calc(33.333% - 6px)}.drill-video{max-height:52vh}.drill-category-picker{gap:6px}}
 @media(max-width:440px){.motivation-hero{align-items:flex-start;gap:12px;padding:16px}.motivation-hero-icon{flex-basis:56px;width:56px;height:56px;border-radius:18px;font-size:30px}}
 @media(max-width:680px){
@@ -810,7 +883,7 @@ try {
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-goals-2" defer></script>
+<script src="app.js?v=20261121-agent-notes-1" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>

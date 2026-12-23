@@ -45,8 +45,10 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   assert(typeof X.SCREENS.asystent === 'function' && appSource.includes("data-to=\"asystent\""), 'asystent ma ekran i punkt wejścia z Dziś');
   assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && appSource.includes('asystent: \'<svg'), 'asystent jest w menu bocznym z własną ikoną');
   const welcome = X.screenAsystent();
-  assert(X.AI_REVIEW_AREAS.length >= 4 && welcome.includes('Zanim zaczniemy — co omówimy?') && welcome.includes('Dieta i sen') && welcome.includes('Biznes') && welcome.includes('Przegląd tygodnia'), 'wywiad zaczyna się od wyboru obszarów Life OS');
-  assert(welcome.includes('data-chg="aiReviewArea"') && welcome.includes('data-act="aiStartReview"') && welcome.includes('po jednym krótkim pytaniu naraz') && welcome.includes('podsumowanie ustalonych faktów'), 'obszary można zaznaczyć przed startem, a wywiad prowadzi po jednym pytaniu');
+  assert(X.AI_REVIEW_AREAS.length >= 4 && welcome.includes('Zanim zaczniemy — co omówimy?') && welcome.includes('Dieta i sen') && welcome.includes('Cele') && welcome.includes('Biznes') && welcome.includes('Przegląd tygodnia')
+    && welcome.includes('W wywiadzie możesz dodatkowo wybrać cele długoterminowe'), 'wywiad zaczyna się od wyboru obszarów Life OS, w tym celów długoterminowych');
+  assert(welcome.includes('data-chg="aiReviewArea"') && welcome.includes('data-act="aiStartReview"') && welcome.includes('po jednym krótkim pytaniu naraz') && welcome.includes('podsumowanie ustalonych faktów')
+    && welcome.includes('zaznaczeniu „Cele”'), 'obszary można zaznaczyć przed startem, a wywiad prowadzi po jednym pytaniu i jawnie komunikuje wysyłanie celów');
   X.CHG.aiReviewArea({ dataset: { area: 'diet' }, checked: true });
   assert(X.aiChat.reviewSelection.includes('diet'), 'wybór obszaru jest przechowywany przed rozpoczęciem wywiadu');
   X.CHG.aiReviewArea({ dataset: { area: 'diet' }, checked: false });
@@ -93,10 +95,27 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   X.data.lessons = [{ date: interviewDate, type: 'lekcja', text: 'LESSON_SCOPE' }];
   X.data.reviews[interviewDate] = { wins: 'REVIEW_WIN_SCOPE', nope: 'REVIEW_NOPE_SCOPE', lesson: 'REVIEW_LESSON_SCOPE', prios: 'REVIEW_PRIORITY_SCOPE' };
   X.data.texts.goal90 = 'COMPASS_SCOPE';
+  X.data.longTermGoals = [{
+    id: 'long-goal-scope', name: 'LONG_GOAL_SCOPE', area: 'Zdrowie', description: 'LONG_GOAL_DESCRIPTION_SCOPE',
+    horizon: 'days90', deadline: '2027-03-14', status: 'active', steps: [
+      { id: 'long-step-done', text: 'LONG_GOAL_STEP_DONE_SCOPE', deadline: '2027-01-10', done: true },
+      { id: 'long-step-next', text: 'LONG_GOAL_STEP_NEXT_SCOPE', deadline: '', done: false }
+    ]
+  }];
   X.data.reminders = [{ id: 'reminder-scope', title: 'REMINDER_SCOPE', time: '09:00', repeat: 'daily', enabled: true }];
+  const regularChat = X.aiContext();
+  assert(!JSON.stringify(regularChat).includes('LONG_GOAL_SCOPE'), 'zwykły czat nie wysyła celów długoterminowych bez świadomego wyboru obszaru');
   const dayOnly = X.aiContext(['day']);
-  assert(dayOnly.interview.mode === 'guided' && dayOnly.areaData.day.goals.some(goal => goal.text === 'GOAL_SCOPE') && !dayOnly.areaData.training, 'wywiad dnia otrzymuje tylko dane wybranych obszarów');
+  assert(dayOnly.interview.mode === 'guided' && dayOnly.areaData.day.goals.some(goal => goal.text === 'GOAL_SCOPE') && !dayOnly.areaData.training
+    && !JSON.stringify(dayOnly).includes('LONG_GOAL_SCOPE'), 'wywiad Dzień otrzymuje tylko wybrane dane i pomija cele długoterminowe');
   assert(JSON.stringify(dayOnly).includes('DAY_SCOPE_NOTE') && !JSON.stringify(dayOnly).includes('FOOD_SCOPE') && !JSON.stringify(dayOnly).includes('BUSINESS_SCOPE_TASK') && !JSON.stringify(dayOnly).includes('REMINDER_SCOPE'), 'kontekst obszaru Dzień nie ujawnia nieoznaczonej diety, biznesu ani przypomnień');
+  const goalsOnly = X.aiContext(['goals']);
+  const selectedLongGoal = goalsOnly.areaData.longTermGoals && goalsOnly.areaData.longTermGoals[0];
+  assert(selectedLongGoal && selectedLongGoal.name === 'LONG_GOAL_SCOPE' && selectedLongGoal.status === 'Aktywny'
+    && selectedLongGoal.deadline === '2027-03-14' && selectedLongGoal.progress.completedSteps === 1 && selectedLongGoal.progress.totalSteps === 2
+    && selectedLongGoal.steps.some(step => step.name === 'LONG_GOAL_STEP_NEXT_SCOPE' && !step.done), 'obszar Cele przekazuje zapisany status, termin, postęp i kamienie milowe');
+  assert(Object.keys(goalsOnly.areaData).join(',') === 'longTermGoals' && !JSON.stringify(goalsOnly).includes('FOOD_SCOPE')
+    && !JSON.stringify(goalsOnly).includes('BUSINESS_SCOPE_TASK') && !JSON.stringify(goalsOnly).includes('REMINDER_SCOPE'), 'kontekst Cele wysyła wyłącznie wybrane cele długoterminowe');
   const dietOnly = X.aiContext(['diet']);
   assert(dietOnly.areaData.diet.items.some(item => item.name === 'FOOD_SCOPE' && item.amount === '250 g') && dietOnly.areaData.diet.waterLitres === 2 && dietOnly.areaData.diet.dayRating === 4 && dietOnly.areaData.diet.sleep.hours === 8, 'Dieta/Sen przekazuje posiłki, płyny, ocenę jedzenia i sen');
   assert(!JSON.stringify(dietOnly).includes('HEALTH_SCOPE_PAIN') && !JSON.stringify(dietOnly).includes('DAY_SCOPE_NOTE'), 'Dieta/Sen nie wysyła nieoznaczonych pozostałych sekcji');
@@ -144,11 +163,13 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
     interviewSent = { options };
     return { ok: true, status: 200, json: async () => ({ ok: true, reply: 'Co chcesz omówić najpierw?', actions: [], usage: { estimatedNeurons: 35 } }) };
   };
-  X.aiChat.reviewSelection = ['day', 'diet'];
+  X.aiChat.reviewSelection = ['day', 'goals', 'diet'];
   await X.aiStartReview();
   const interviewPayload = JSON.parse(interviewSent.options.body);
-  assert(interviewPayload.context.interview.mode === 'guided' && interviewPayload.context.interview.selectedAreas.map(area => area.id).join(',') === 'day,diet', 'rozpoczęcie wywiadu przekazuje wybrane obszary do Workera');
-  assert(Object.keys(interviewPayload.context.areaData).join(',') === 'day,diet' && interviewPayload.messages[0].content.includes('Zacznijmy krótki wywiad'), 'wywiad wysyła tylko dane wybranych obszarów i rozpoczyna rozmowę');
+  assert(interviewPayload.context.interview.mode === 'guided' && interviewPayload.context.interview.selectedAreas.map(area => area.id).join(',') === 'day,goals,diet', 'rozpoczęcie wywiadu przekazuje wybrany obszar Cele do Workera');
+  assert(Object.keys(interviewPayload.context.areaData).join(',') === 'day,longTermGoals,diet'
+    && interviewPayload.context.areaData.longTermGoals[0].name === 'LONG_GOAL_SCOPE'
+    && interviewPayload.messages[0].content.includes('Zacznijmy krótki wywiad'), 'wywiad wysyła tylko wybrane dane, w tym cele długoterminowe, i rozpoczyna rozmowę');
   X.aiChat.messages = []; X.aiChat.pendingActions = []; X.aiChat.reviewSelection = []; X.aiChat.reviewAreas = null;
 
   const proposal = { type: 'add_goal', date, text: 'Spokojny trening' };

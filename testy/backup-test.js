@@ -82,6 +82,7 @@ function device(cloud, uid, store) {
   ok(D.run("day(todayISO()).diet.waterL") !== 9, 'cofnięcie z chmury: dane nie są już 9 l');
 
   // --- podgląd dla agentów ---
+  D.run("data.agentNotes = { profiles: [{ id: 'agent1', name: 'Agent 1', createdAt: 1 }], items: [{ id: 'note1', agentId: 'agent1', section: 'history', title: 'Wspólny kontekst', content: 'Widoczne dla wszystkich agentów', source: '', createdAt: 1, updatedAt: 1 }] }; save();");
   ok(D.run("shareS.on") === false, 'podgląd: domyślnie wyłączony');
   await D.run("shareOn()");
   await sleep(20);
@@ -91,6 +92,7 @@ function device(cloud, uid, store) {
   const sh = cloud['shares/' + key];
   ok(!!sh && sh.owner === 'u1', 'podgląd: dokument shares/{klucz} z właścicielem');
   ok(!!sh && JSON.parse(sh.json).days, 'podgląd: w dokumencie jest pełna kopia danych');
+  ok(JSON.parse(sh.json).agentNotes.items[0].content === 'Widoczne dla wszystkich agentów', 'podgląd agentów zawiera wspólne notatki wszystkich profili');
   ok(cloud['users/u1/app/share'] && cloud['users/u1/app/share'].on === true, 'podgląd: ustawienie zapisane na koncie');
 
   // zmiana danych trafia też do podglądu
