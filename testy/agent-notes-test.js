@@ -61,7 +61,7 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
 
   X.state.screen = 'agentNotes';
   X.ACT.agentNotesProfileNew();
-  getElement('agentNotesProfileName').value = 'Agent <Kosz>'; 
+  getElement('agentNotesProfileName').value = 'Agent <Kosz>';
   X.ACT.agentNotesProfileSave({ dataset: { id: '' } });
   const first = X.data.agentNotes.profiles[0];
   assert(first && first.name === 'Agent <Kosz>' && X.state.agentNotesProfileId === first.id, 'nowy profil zapisuje podaną nazwę i staje się wybrany');
