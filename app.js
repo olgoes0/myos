@@ -325,6 +325,7 @@ function day(s) {
 }
 
 // Bloki dnia = bloki stałe (z nadpisaniami dnia) + jednorazowe
+const blockTimeCompare = (a, b) => Number(!!a.flexibleTime) - Number(!!b.flexibleTime) || (a.from || '').localeCompare(b.from || '');
 function blocksFor(s) {
   const d = data.days[s] || {};
   const done = d.done || {};
@@ -337,11 +338,11 @@ function blocksFor(s) {
     if (o.hidden) continue;
     // nadpisania „tylko ten dzień” (nazwa, obszar, godziny) – szablon zostaje bez zmian
     out.push({ id: t.id, kind: 't', name: o.name || t.name, area: o.area ?? t.area,
-               from: o.from ?? t.from ?? '', to: o.to ?? t.to ?? '',
+               from: o.from ?? t.from ?? '', to: o.to ?? t.to ?? '', flexibleTime: o.flexibleTime ?? t.flexibleTime ?? false,
                done: !!o.done, rating: o.rating || 0, note: o.note || '' });
   }
   for (const e of (d.extra || [])) {
-    out.push({ id: e.id, kind: 'x', name: e.name, area: e.area, from: e.from || '', to: e.to || '',
+    out.push({ id: e.id, kind: 'x', name: e.name, area: e.area, from: e.from || '', to: e.to || '', flexibleTime: !!e.flexibleTime,
                done: !!e.done, rating: e.rating || 0, note: e.note || '' });
   }
   for (const goal of Array.isArray(data.longTermGoals) ? data.longTermGoals : []) {
@@ -352,10 +353,10 @@ function blocksFor(s) {
         done: !!step.done, rating: 0, note: '', goalId: goal.id, goalName: goal.name || 'Cel bez nazwy', goalStepId: step.id });
     }
   }
-  return out.sort((a, b) => (a.from || '').localeCompare(b.from || ''));
+  return out.sort(blockTimeCompare);
 }
-// Zakres godzin; puste pola = bez godziny (bez domyślnych wartości)
-const tm = b => (b.from || b.to) ? `${b.from || '??:??'}–${b.to || '??:??'}` : 'bez godziny';
+// Zakres godzin; godzina elastyczna jest jawnie odróżniona od braku godziny.
+const tm = b => b.flexibleTime ? 'godzina elastyczna' : ((b.from || b.to) ? `${b.from || '??:??'}–${b.to || '??:??'}` : 'bez godziny');
 function setBlock(s, k, id, patch) {
   if (k === 'g') {
     const goal = (Array.isArray(data.longTermGoals) ? data.longTermGoals : []).find(item => Array.isArray(item.steps) && item.steps.some(step => step.id === id));
@@ -1146,7 +1147,7 @@ function screenTydzien() {
       <button class="soft full goal-plan-add" data-act="goalPlanStepOpen" data-s="${s}" aria-label="Dodaj krok celu na ${DNI_LONG[dow(s)]}">🎯 Krok do celu</button>
     </div>`;
   }).join('');
-  const tpl = [...data.template].sort((a, b) => a.from.localeCompare(b.from));
+  const tpl = [...data.template].sort(blockTimeCompare);
   return `
   <div class="wk">
     <button class="ic" data-act="weekShift" data-n="-1" aria-label="poprzedni tydzień">‹</button>
@@ -1364,19 +1365,21 @@ function openGoalPlanStep(defaultDate = state.date, preselectedGoalId = '') {
 }
 function openExtra(s) {
   openSheet(`<h2>Blok jednorazowy</h2><div class="hint">${fmtDate(s)} · tylko ten dzień</div>
-    ${blockFields({ name: '', from: '', to: '', area: '', done: false, note: '' }, null)}
+    ${blockFields({ name: '', from: '', to: '', flexibleTime: false, area: '', done: false, note: '' }, null)}
     <div class="foot"><button class="pri full" data-act="extraAdd" data-s="${s}">Dodaj</button><button class="full" data-act="sheetClose">Anuluj</button></div>`);
 }
 function openTpl() {
-  openSheet(`<h2>Nowy blok stały</h2><div class="hint">Będzie się powtarzał w wybrane dni.</div>
-    ${blockFields({ name: '', from: '', to: '', area: '', done: false, note: '' }, [])}
+  openSheet(`<h2>Nowy blok stały</h2><div class="hint">Będzie się powtarzał w wybrane dni. Możesz ustawić sztywną godzinę albo oznaczyć blok jako elastyczny.</div>
+    ${blockFields({ name: '', from: '', to: '', flexibleTime: false, area: '', done: false, note: '' }, [])}
     <div class="foot"><button class="pri full" data-act="tplAdd">Dodaj do tygodnia</button><button class="full" data-act="sheetClose">Anuluj</button></div>`);
 }
 function blockFields(b, days) {
   return `<label>Nazwa</label><input name="name" value="${esc(b.name)}">
-  <div class="grid2">
-    <div><label>Od</label><input type="time" name="from" value="${b.from}"></div>
-    <div><label>Do</label><input type="time" name="to" value="${b.to}"></div>
+  <label class="pill" style="margin-top:10px"><input type="checkbox" name="flexibleTime" data-chg="blockFlexibleTime" ${b.flexibleTime ? 'checked' : ''}> Godzina i czas trwania są elastyczne</label>
+  <div class="hint">Zaznacz, jeśli nie chcesz ustalać dokładnej pory ani długości tego bloku.</div>
+  <div id="blockTimeFields" class="grid2 ${b.flexibleTime ? 'hidden' : ''}">
+    <div><label>Od</label><input type="time" name="from" value="${esc(b.from || '')}"></div>
+    <div><label>Do</label><input type="time" name="to" value="${esc(b.to || '')}"></div>
   </div>
   <label>Kategoria</label>${areaSelect(b.area)}
   ${days ? `<label>Dni tygodnia (dla bloku stałego)</label>
@@ -1392,7 +1395,7 @@ function openBlock(s, k, id) {
     if (!b) return;
   } else {
     if (!t) return;
-    b = blocksFor(s).find(x => x.id === id) || { name: t.name, from: t.from, to: t.to, area: t.area, done: false, rating: 0, note: '' };
+    b = blocksFor(s).find(x => x.id === id) || { name: t.name, from: t.from, to: t.to, flexibleTime: !!t.flexibleTime, area: t.area, done: false, rating: 0, note: '' };
   }
   const ds = `data-s="${s}" data-k="${k}" data-id="${id}"`;
   const scope = t ? `<label>Czego dotyczy zmiana?</label>
@@ -1402,7 +1405,7 @@ function openBlock(s, k, id) {
       <label class="pill"><input type="radio" name="scope" value="all"> cała seria</label>
     </div>` : '';
   openSheet(`<h2>${k === 'x' ? 'Blok jednorazowy' : 'Blok stały'}</h2>
-    <div class="hint">${k === 'x' ? 'Dotyczy tylko tego dnia.' : 'Wybierz zakres zmiany. Pola czasu mogą zostać puste.'}</div>
+    <div class="hint">${k === 'x' ? 'Dotyczy tylko tego dnia.' : 'Wybierz zakres zmiany. Możesz podać godziny albo oznaczyć blok jako elastyczny.'}</div>
     ${blockFields(b, t ? t.days : null)}
     ${scope}
     <div class="foot">
@@ -4095,7 +4098,7 @@ function screenUstaw() {
   ${minSettingsCard()}
   <div class="sec"><h2>📅 Bloki stałe tygodnia</h2><small>${data.template.length} szt.</small></div>
   <div class="card">
-    ${[...data.template].sort((a, b) => a.from.localeCompare(b.from)).map(t => `<div class="item" data-act="blockOpen" data-s="${todayISO()}" data-k="t" data-id="${t.id}" style="cursor:pointer">
+    ${[...data.template].sort(blockTimeCompare).map(t => `<div class="item" data-act="blockOpen" data-s="${todayISO()}" data-k="t" data-id="${t.id}" style="cursor:pointer">
       <div class="grow"><div><b>${tm(t)}</b> · ${esc(t.name)}</div>
       <div class="mut">${t.days.map(i => DNI[i]).join(' ')} · ${esc(areaLabel(t.area))}</div></div><span class="mut">✎</span></div>`).join('') || '<div class="hint">Brak bloków stałych.</div>'}
     <button class="full" data-act="tplNew" style="margin-top:10px">+ Dodaj blok stały</button>
@@ -5696,7 +5699,7 @@ const ACT = {
   extraAdd: el => {
     const f = readForm();
     if (!f.name) return alert('Wpisz nazwę bloku.');
-    day(el.dataset.s).extra.push({ id: uid(), name: f.name, from: f.from, to: f.to, area: f.area, done: false, note: '' });
+    day(el.dataset.s).extra.push({ id: uid(), name: f.name, from: f.flexibleTime ? '' : f.from, to: f.flexibleTime ? '' : f.to, flexibleTime: f.flexibleTime, area: f.area, done: false, note: '' });
     save(); closeSheet(); render();
   },
   tplNew: () => openTpl(),
@@ -5704,7 +5707,7 @@ const ACT = {
     const f = readForm();
     if (!f.name) return alert('Wpisz nazwę bloku.');
     if (!f.days.length) return alert('Zaznacz co najmniej jeden dzień tygodnia.');
-    data.template.push({ id: uid(), name: f.name, from: f.from, to: f.to, area: f.area, days: f.days });
+    data.template.push({ id: uid(), name: f.name, from: f.flexibleTime ? '' : f.from, to: f.flexibleTime ? '' : f.to, flexibleTime: f.flexibleTime, area: f.area, days: f.days });
     save(); closeSheet(); render();
   },
   syncLogin: () => syncAuth('login'),
@@ -5909,6 +5912,10 @@ const CHG = {
   },
   agentNotesImportFile: el => agentNotesReadFile(el),
   aiAttachmentFile: el => aiReadTextAttachment(el),
+  blockFlexibleTime: el => {
+    const fields = document.getElementById('blockTimeFields');
+    if (fields && fields.classList) fields.classList.toggle('hidden', el.checked);
+  },
   agentNotesImportText: el => {
     const draft = state.agentNotesImport;
     if (!draft) return;
@@ -6119,6 +6126,7 @@ function readForm() {
     name: q('name') ? q('name').value.trim() : '',
     from: q('from') ? q('from').value : '',
     to: q('to') ? q('to').value : '',
+    flexibleTime: !!(q('flexibleTime') && q('flexibleTime').checked),
     area: q('area') ? q('area').value : '',
     days: [...document.querySelectorAll('#sheet [name="days"]:checked')].map(x => +x.value),
     done: !!(q('done') && q('done').checked),
@@ -6134,9 +6142,10 @@ function blockSave(el) {
   const { s, k, id } = el.dataset, scope = pickScope(el);
   const f = readForm(), d = day(s);
   const common = { done: f.done, note: f.note };
+  const timeFields = { from: f.flexibleTime ? '' : f.from, to: f.flexibleTime ? '' : f.to, flexibleTime: f.flexibleTime };
   if (k === 'x') {
     const e = byId(d.extra, id);
-    if (e) Object.assign(e, { name: f.name || e.name, from: f.from, to: f.to, area: f.area }, common);
+    if (e) Object.assign(e, { name: f.name || e.name, ...timeFields, area: f.area }, common);
   } else {
     const t = byId(data.template, id);
     if (!t) return;
@@ -6144,25 +6153,25 @@ function blockSave(el) {
     d.done[id] = d.done[id] || {};
     if (scope === 'day') {
       // tylko ten dzień: nadpisania w dniu, szablon nietknięty
-      Object.assign(d.done[id], { name: f.name || t.name, area: f.area, from: f.from, to: f.to }, common);
+      Object.assign(d.done[id], { name: f.name || t.name, area: f.area, ...timeFields }, common);
     } else if (scope === 'all' || (t.start && s <= t.start)) {
       // cała seria: zmiana szablonu, nadpisania dni czyścimy (zostają tylko zrobione/ocena/notatka)
-      Object.assign(t, { name: f.name || t.name, from: f.from, to: f.to, area: f.area, days: f.days });
+      Object.assign(t, { name: f.name || t.name, ...timeFields, area: f.area, days: f.days });
       for (const key of Object.keys(data.days)) {
         const o = data.days[key].done && data.days[key].done[id];
-        if (o) { delete o.name; delete o.area; delete o.from; delete o.to; }
+        if (o) { delete o.name; delete o.area; delete o.from; delete o.to; delete o.flexibleTime; }
       }
       Object.assign(d.done[id], common);
     } else {
       // ten i kolejne: stara seria kończy się dzień wcześniej, nowa zaczyna się od s
-      const nt = { id: uid(), name: f.name || t.name, from: f.from, to: f.to, area: f.area, days: f.days, start: s, until: t.until };
+      const nt = { id: uid(), name: f.name || t.name, ...timeFields, area: f.area, days: f.days, start: s, until: t.until };
       t.until = addDays(s, -1);
       for (const key of Object.keys(data.days)) {
         if (key < s) continue;
         const dd = data.days[key];
         if (dd.done && dd.done[id]) {
           const moved = dd.done[id]; delete dd.done[id];
-          delete moved.name; delete moved.area; delete moved.from; delete moved.to;
+          delete moved.name; delete moved.area; delete moved.from; delete moved.to; delete moved.flexibleTime;
           dd.done[nt.id] = moved;
         }
       }
