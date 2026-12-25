@@ -45,7 +45,7 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
 assert(Array.isArray(X.data.reminders), 'eski i nowe dane dostają listę przypomnień');
 assert(pageHtml.includes('id="mainNav"') && pageHtml.includes('data-to="przypomnienia"') && pageHtml.includes('>Przypomnienia</span>'), 'Przypomnienia mają widoczny przycisk na stałym pasku nawigacji');
 assert(pageHtml.includes('<strong class="top-motto-title">Trust The Process.</strong>') && pageHtml.includes('<strong class="top-motto-quote">“One missed shot isn’t the end of the world.”</strong>'), 'oba pogrubione hasła są w stałym nagłówku wspólnym dla podstron');
-assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && pageHtml.includes('app.js?v=20261121-assistant-files-1'), 'odnośnik jest też w menu, a skrypt ma wymuszone odświeżenie cache');
+assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && pageHtml.includes('app.js?v=20261121-flexible-week-1'), 'odnośnik jest też w menu, a skrypt ma wymuszone odświeżenie cache');
 X.data.reminders = [];
 let html = X.screenPrzypomnienia();
 assert(html.includes('Na wybrany dzień') && html.includes('Dodaj przypomnienie'), 'ekran listy przypomnień renderuje pusty stan');
