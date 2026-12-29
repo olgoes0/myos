@@ -15,7 +15,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,blocksFor,blockSave,blockDel,day,addDays,todayISO,openTpl,openExtra,readForm};', ctx);
+  '\n;globalThis.X={data,blocksFor,blockSave,blockDel,day,addDays,todayISO,openTpl,openExtra,readForm,screenTydzien,tm,ACT};', ctx);
 const X = ctx.X;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -51,6 +51,7 @@ ok(!/17:00|18:00/.test(sheetExtra), 'nowy blok jednorazowy: brak 17:00–18:00')
 const sheetTpl = vm.runInContext("(function(){ let h=''; const orig=openSheet; openSheet=function(x){h=x;}; openTpl(); openSheet=orig; return h; })()", ctx);
 ok(!/16:00|17:00/.test(sheetTpl), 'nowy blok stały: brak 16:00–17:00');
 ok(/name="from" value=""/.test(sheetTpl) && /name="to" value=""/.test(sheetTpl), 'pola czasu puste');
+ok(sheetTpl.includes('name="flexibleTime"') && sheetTpl.includes('data-chg="blockFlexibleTime"') && sheetTpl.includes('id="blockTimeFields"') && sheetTpl.includes('Godzina i czas trwania są elastyczne'), 'formularz bloku stałego ma opcję elastycznego czasu');
 
 // --- „tylko dziś”: nazwa, kategoria, godziny, status i notatka (ocena jest dzienna) ---
 reset();
@@ -63,6 +64,11 @@ ok(bDay && bDay.area === 'biznes' && bDay.done === true && bDay.note === 'dobrze
 const bOther = X.blocksFor(d2).find(b => b.id === 't1');
 ok(bOther && bOther.name === 'Trening' && bOther.from === '' && bOther.area === 'kosz' && !bOther.done, 'inne dni bez zmian (szablon nietknięty)');
 ok(X.data.template[0].name === 'Trening' && X.data.template[0].from === '', 'szablon nie zmieniony przez „tylko dziś”');
+X.data.template[0].from = '18:00'; X.data.template[0].to = '20:00';
+form = { name: 'Trening elastyczny tylko dziś', from: '17:00', to: '18:00', flexibleTime: 'on', flexibleTime_on: true, area: 'kosz', days: ALL };
+X.blockSave({ dataset: { s: d1, k: 't', id: 't1', scope: 'day' } });
+const dayFlexible = X.blocksFor(d1).find(b => b.id === 't1'), otherDayFixed = X.blocksFor(d2).find(b => b.id === 't1');
+ok(dayFlexible.flexibleTime && !dayFlexible.from && !dayFlexible.to && !otherDayFixed.flexibleTime && otherDayFixed.from === '18:00', 'elastyczny czas tylko dziś nie zmienia sztywnego planu pozostałych dni');
 
 // --- „ten i kolejne” ---
 reset();
@@ -73,6 +79,10 @@ ok(X.blocksFor(d1).find(b => b.id === 't1').name === 'Trening', 'ten i kolejne: 
 const nb = X.blocksFor(d2).find(b => b.name === 'Nowa seria');
 ok(!!nb && nb.from === '07:00' && nb.area === 'fizjo', 'ten i kolejne: nowa seria od wybranego dnia');
 ok(X.blocksFor(d3).find(b => b.name === 'Nowa seria') === undefined && X.blocksFor(d3).length === 0, 'ten i kolejne: nowe dni nie mają starej serii (dni wybrane w formularzu)');
+reset();
+form = { name: 'Elastyczna od teraz', from: '17:00', to: '19:00', flexibleTime: 'on', flexibleTime_on: true, area: 'training', days: [dowOf(d2)] };
+X.blockSave({ dataset: { s: d2, k: 't', id: 't1', scope: 'next' } });
+ok(!X.blocksFor(d1).some(b => b.flexibleTime) && X.blocksFor(d2).some(b => b.name === 'Elastyczna od teraz' && b.flexibleTime && !b.from && !b.to), 'elastyczny czas od tego tygodnia tworzy nową serię bez zmiany wcześniejszych dni');
 
 // --- „cała seria” ---
 reset();
@@ -81,6 +91,22 @@ X.data.days[d1] = { done: { t1: { name: 'Jednorazowo', from: '06:00' } }, min: {
 X.blockSave({ dataset: { s: d0, k: 't', id: 't1', scope: 'all' } });
 ok(X.data.template[0].name === 'Cała seria' && X.data.template[0].from === '18:00', 'cała seria: szablon zmieniony');
 ok(X.blocksFor(d1).find(b => b.id === 't1').name === 'Cała seria', 'cała seria: stare nadpisanie dnia usunięte');
+
+// --- godzina i czas trwania elastyczne w planie tygodnia ---
+reset();
+form = { name: 'Trening elastyczny', from: '18:00', to: '20:00', flexibleTime: 'on', flexibleTime_on: true, area: 'training', days: ALL };
+X.blockSave({ dataset: { s: d0, k: 't', id: 't1', scope: 'all' } });
+const flexibleBlock = X.blocksFor(d0).find(b => b.id === 't1');
+ok(X.data.template[0].flexibleTime && X.data.template[0].from === '' && X.data.template[0].to === '', 'zapis elastyczny usuwa sztywne godziny rozpoczęcia i zakończenia');
+ok(flexibleBlock.flexibleTime && X.tm(flexibleBlock) === 'godzina elastyczna', 'plan pokazuje czytelną etykietę godziny elastycznej');
+const flexibleWeekHtml = vm.runInContext('state.week = mondayOf(todayISO()); screenTydzien()', ctx);
+ok(flexibleWeekHtml.includes('godzina elastyczna') && flexibleWeekHtml.includes('Trening elastyczny'), 'Tydzień pokazuje blok treningu bez sztywnej pory');
+reset();
+X.data.template = [];
+form = { name: 'Trening nowy elastyczny', from: '16:00', to: '18:00', flexibleTime: 'on', flexibleTime_on: true, area: 'training', days: ALL };
+X.ACT.tplAdd();
+const createdFlexible = X.data.template[0];
+ok(createdFlexible && createdFlexible.flexibleTime && !createdFlexible.from && !createdFlexible.to, 'nowy blok stały można od razu dodać z godziną i czasem trwania elastycznymi');
 
 // --- usuwanie z zakresem ---
 reset();

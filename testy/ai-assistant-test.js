@@ -29,12 +29,12 @@ const ctx = {
   },
   window: { addEventListener() {}, scrollTo() {} },
   setTimeout: () => 1, clearTimeout() {}, setInterval: () => 1, clearInterval() {},
-  fetch: async () => ({ json: async () => ({ products: [] }) }), TextEncoder,
+  fetch: async () => ({ json: async () => ({ products: [] }) }), TextEncoder, TextDecoder,
   URL: { createObjectURL() { return 'blob:test'; } }, Blob: function () {}, FileReader: function () {}
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,screenPrzypomnienia,AI_REVIEW_AREAS,aiChat,aiContext,aiStartReview,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiPrepareAction,aiParseSingleMealItem,aiCleanReply};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,DEFAULTS,SCREENS,screenAsystent,screenPrzypomnienia,AI_REVIEW_AREAS,aiChat,aiContext,aiStartReview,aiValidDate,aiValidTime,aiNormalizeAction,aiActionDescription,aiApplyPending,aiSendMessage,aiRequestMessages,aiReadTextAttachment,aiAttachmentApplyText,aiAttachmentRequestMessage,AI_ASSISTANT_FILE_MAX_BYTES,aiPrepareAction,aiParseSingleMealItem,aiCleanReply};', ctx);
 const X = ctx.X;
 const appSource = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
 const pageHtml = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
@@ -45,8 +45,39 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   assert(typeof X.SCREENS.asystent === 'function' && appSource.includes("data-to=\"asystent\""), 'asystent ma ekran i punkt wejścia z Dziś');
   assert(appSource.includes("['dzis', 'tydzien', 'przypomnienia', 'asystent']") && appSource.includes('asystent: \'<svg'), 'asystent jest w menu bocznym z własną ikoną');
   const welcome = X.screenAsystent();
-  assert(X.AI_REVIEW_AREAS.length >= 4 && welcome.includes('Zanim zaczniemy — co omówimy?') && welcome.includes('Dieta i sen') && welcome.includes('Biznes') && welcome.includes('Przegląd tygodnia'), 'wywiad zaczyna się od wyboru obszarów Life OS');
-  assert(welcome.includes('data-chg="aiReviewArea"') && welcome.includes('data-act="aiStartReview"') && welcome.includes('po jednym krótkim pytaniu naraz') && welcome.includes('podsumowanie ustalonych faktów'), 'obszary można zaznaczyć przed startem, a wywiad prowadzi po jednym pytaniu');
+  assert(welcome.includes('data-act="aiAttachmentPick"') && !welcome.includes('accept=".txt,.md,text/plain,text/markdown"') && welcome.includes('Do 24 KB na jedno wysłanie')
+    && welcome.includes('Nie zostanie zapisana w Notatkach ani w danych Life OS'), 'asystent pozwala dołączyć tymczasowy plik tekstowy z dowolnym rozszerzeniem, limitem i informacją o prywatności');
+  const attachmentText = 'Agent zaleca najpierw przetestować krótką listę kroków.';
+  await X.aiReadTextAttachment({ files: [{ name: 'zalecenia.custom', type: 'application/octet-stream', size: new TextEncoder().encode(attachmentText).byteLength, text: async () => attachmentText }], value: 'zalecenia.custom' });
+  assert(X.aiChat.attachment && X.aiChat.attachment.name === 'zalecenia.custom' && X.aiChat.attachment.text === attachmentText
+    && X.screenAsystent().includes('Podgląd i edycja treści'), 'asystent odczytuje tekstowy plik o dowolnym rozszerzeniu');
+  const utf16Bytes = new Uint8Array([0xFF, 0xFE, 0x54, 0x00, 0x65, 0x00, 0x73, 0x00, 0x74, 0x00]);
+  await X.aiReadTextAttachment({ files: [{ name: 'notatka.bin', type: 'application/octet-stream', size: utf16Bytes.byteLength, arrayBuffer: async () => utf16Bytes.buffer }], value: 'notatka.bin' });
+  assert(X.aiChat.attachment && X.aiChat.attachment.text === 'Test', 'asystent odczytuje tekst UTF-16 z BOM');
+  await X.aiReadTextAttachment({ files: [{ name: 'obraz.png', type: 'image/png', size: 4, text: async () => 'dane obrazu' }], value: 'obraz.png' });
+  assert(X.aiChat.attachment === null && X.aiChat.error.includes('nie jest plikiem tekstowym'), 'asystent odrzuca znane typy plików binarnych');
+  await X.aiReadTextAttachment({ files: [{ name: 'binarny.dat', size: 4, text: async () => '\u0000BIN' }], value: 'binarny.dat' });
+  assert(X.aiChat.attachment === null && X.aiChat.error.includes('dane binarne'), 'asystent odrzuca zawartość binarną niezależnie od rozszerzenia i MIME');
+  assert(!Array.from(storage.values()).some(value => String(value).includes(attachmentText)) && !JSON.stringify(X.data).includes(attachmentText), 'sam wybór pliku nie zapisuje jego treści w danych ani localStorage');
+  X.ACT.aiAttachmentRemove();
+  assert(X.aiChat.attachment === null, 'załącznik można usunąć przed wysłaniem');
+  X.aiChat.messages = [{ role: 'user', content: 'test rozmowy' }];
+  X.aiChat.attachment = { name: 'test.custom', text: 'test', bytes: 4 };
+  X.ACT.aiClear();
+  assert(X.aiChat.attachment === null && X.aiChat.messages.length === 0, 'Wyczyść rozmowę usuwa też załącznik i jego tekst z pamięci strony');
+  const longAttachmentText = 'a'.repeat(X.AI_ASSISTANT_FILE_MAX_BYTES + 1);
+  await X.aiReadTextAttachment({ files: [{ name: 'dlugi.txt', size: longAttachmentText.length, text: async () => longAttachmentText }], value: 'dlugi.txt' });
+  getElement('aiUserMessage').value = 'Oceń załącznik.';
+  X.ACT.aiSend();
+  assert(getElement('aiUserMessage').value === 'Oceń załącznik.' && X.aiChat.error.includes('Skróć plik'), 'przy limicie długości pliku tekst wiadomości użytkownika nie znika');
+  getElement('aiAttachmentText').value = 'Skrócony fragment do analizy.';
+  X.aiAttachmentApplyText();
+  assert(X.aiChat.attachment.bytes <= X.AI_ASSISTANT_FILE_MAX_BYTES && !X.aiChat.error, 'można skrócić większy plik w podglądzie przed wysłaniem');
+  X.ACT.aiAttachmentRemove();
+  assert(X.AI_REVIEW_AREAS.length >= 4 && welcome.includes('Zanim zaczniemy — co omówimy?') && welcome.includes('Dieta i sen') && welcome.includes('Cele') && welcome.includes('Biznes') && welcome.includes('Przegląd tygodnia')
+    && welcome.includes('W wywiadzie możesz dodatkowo wybrać cele długoterminowe'), 'wywiad zaczyna się od wyboru obszarów Life OS, w tym celów długoterminowych');
+  assert(welcome.includes('data-chg="aiReviewArea"') && welcome.includes('data-act="aiStartReview"') && welcome.includes('po jednym krótkim pytaniu naraz') && welcome.includes('podsumowanie ustalonych faktów')
+    && welcome.includes('zaznaczeniu „Cele”'), 'obszary można zaznaczyć przed startem, a wywiad prowadzi po jednym pytaniu i jawnie komunikuje wysyłanie celów');
   X.CHG.aiReviewArea({ dataset: { area: 'diet' }, checked: true });
   assert(X.aiChat.reviewSelection.includes('diet'), 'wybór obszaru jest przechowywany przed rozpoczęciem wywiadu');
   X.CHG.aiReviewArea({ dataset: { area: 'diet' }, checked: false });
@@ -93,10 +124,27 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   X.data.lessons = [{ date: interviewDate, type: 'lekcja', text: 'LESSON_SCOPE' }];
   X.data.reviews[interviewDate] = { wins: 'REVIEW_WIN_SCOPE', nope: 'REVIEW_NOPE_SCOPE', lesson: 'REVIEW_LESSON_SCOPE', prios: 'REVIEW_PRIORITY_SCOPE' };
   X.data.texts.goal90 = 'COMPASS_SCOPE';
+  X.data.longTermGoals = [{
+    id: 'long-goal-scope', name: 'LONG_GOAL_SCOPE', area: 'Zdrowie', description: 'LONG_GOAL_DESCRIPTION_SCOPE',
+    horizon: 'days90', deadline: '2027-03-14', status: 'active', steps: [
+      { id: 'long-step-done', text: 'LONG_GOAL_STEP_DONE_SCOPE', deadline: '2027-01-10', done: true },
+      { id: 'long-step-next', text: 'LONG_GOAL_STEP_NEXT_SCOPE', deadline: '', done: false }
+    ]
+  }];
   X.data.reminders = [{ id: 'reminder-scope', title: 'REMINDER_SCOPE', time: '09:00', repeat: 'daily', enabled: true }];
+  const regularChat = X.aiContext();
+  assert(!JSON.stringify(regularChat).includes('LONG_GOAL_SCOPE'), 'zwykły czat nie wysyła celów długoterminowych bez świadomego wyboru obszaru');
   const dayOnly = X.aiContext(['day']);
-  assert(dayOnly.interview.mode === 'guided' && dayOnly.areaData.day.goals.some(goal => goal.text === 'GOAL_SCOPE') && !dayOnly.areaData.training, 'wywiad dnia otrzymuje tylko dane wybranych obszarów');
+  assert(dayOnly.interview.mode === 'guided' && dayOnly.areaData.day.goals.some(goal => goal.text === 'GOAL_SCOPE') && !dayOnly.areaData.training
+    && !JSON.stringify(dayOnly).includes('LONG_GOAL_SCOPE'), 'wywiad Dzień otrzymuje tylko wybrane dane i pomija cele długoterminowe');
   assert(JSON.stringify(dayOnly).includes('DAY_SCOPE_NOTE') && !JSON.stringify(dayOnly).includes('FOOD_SCOPE') && !JSON.stringify(dayOnly).includes('BUSINESS_SCOPE_TASK') && !JSON.stringify(dayOnly).includes('REMINDER_SCOPE'), 'kontekst obszaru Dzień nie ujawnia nieoznaczonej diety, biznesu ani przypomnień');
+  const goalsOnly = X.aiContext(['goals']);
+  const selectedLongGoal = goalsOnly.areaData.longTermGoals && goalsOnly.areaData.longTermGoals[0];
+  assert(selectedLongGoal && selectedLongGoal.name === 'LONG_GOAL_SCOPE' && selectedLongGoal.status === 'Aktywny'
+    && selectedLongGoal.deadline === '2027-03-14' && selectedLongGoal.progress.completedSteps === 1 && selectedLongGoal.progress.totalSteps === 2
+    && selectedLongGoal.steps.some(step => step.name === 'LONG_GOAL_STEP_NEXT_SCOPE' && !step.done), 'obszar Cele przekazuje zapisany status, termin, postęp i kamienie milowe');
+  assert(Object.keys(goalsOnly.areaData).join(',') === 'longTermGoals' && !JSON.stringify(goalsOnly).includes('FOOD_SCOPE')
+    && !JSON.stringify(goalsOnly).includes('BUSINESS_SCOPE_TASK') && !JSON.stringify(goalsOnly).includes('REMINDER_SCOPE'), 'kontekst Cele wysyła wyłącznie wybrane cele długoterminowe');
   const dietOnly = X.aiContext(['diet']);
   assert(dietOnly.areaData.diet.items.some(item => item.name === 'FOOD_SCOPE' && item.amount === '250 g') && dietOnly.areaData.diet.waterLitres === 2 && dietOnly.areaData.diet.dayRating === 4 && dietOnly.areaData.diet.sleep.hours === 8, 'Dieta/Sen przekazuje posiłki, płyny, ocenę jedzenia i sen');
   assert(!JSON.stringify(dietOnly).includes('HEALTH_SCOPE_PAIN') && !JSON.stringify(dietOnly).includes('DAY_SCOPE_NOTE'), 'Dieta/Sen nie wysyła nieoznaczonych pozostałych sekcji');
@@ -144,11 +192,13 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
     interviewSent = { options };
     return { ok: true, status: 200, json: async () => ({ ok: true, reply: 'Co chcesz omówić najpierw?', actions: [], usage: { estimatedNeurons: 35 } }) };
   };
-  X.aiChat.reviewSelection = ['day', 'diet'];
+  X.aiChat.reviewSelection = ['day', 'goals', 'diet'];
   await X.aiStartReview();
   const interviewPayload = JSON.parse(interviewSent.options.body);
-  assert(interviewPayload.context.interview.mode === 'guided' && interviewPayload.context.interview.selectedAreas.map(area => area.id).join(',') === 'day,diet', 'rozpoczęcie wywiadu przekazuje wybrane obszary do Workera');
-  assert(Object.keys(interviewPayload.context.areaData).join(',') === 'day,diet' && interviewPayload.messages[0].content.includes('Zacznijmy krótki wywiad'), 'wywiad wysyła tylko dane wybranych obszarów i rozpoczyna rozmowę');
+  assert(interviewPayload.context.interview.mode === 'guided' && interviewPayload.context.interview.selectedAreas.map(area => area.id).join(',') === 'day,goals,diet', 'rozpoczęcie wywiadu przekazuje wybrany obszar Cele do Workera');
+  assert(Object.keys(interviewPayload.context.areaData).join(',') === 'day,longTermGoals,diet'
+    && interviewPayload.context.areaData.longTermGoals[0].name === 'LONG_GOAL_SCOPE'
+    && interviewPayload.messages[0].content.includes('Zacznijmy krótki wywiad'), 'wywiad wysyła tylko wybrane dane, w tym cele długoterminowe, i rozpoczyna rozmowę');
   X.aiChat.messages = []; X.aiChat.pendingActions = []; X.aiChat.reviewSelection = []; X.aiChat.reviewAreas = null;
 
   const proposal = { type: 'add_goal', date, text: 'Spokojny trening' };
@@ -165,6 +215,25 @@ const assert = (condition, message) => { console.log((condition ? 'PASS ' : 'FAI
   X.ACT.aiApply();
   assert(X.data.days[date].goals.length === 1 && X.data.days[date].goals[0].t === 'Spokojny trening', 'dane zmieniają się dopiero po zatwierdzeniu propozycji');
   assert(X.aiChat.pendingActions.length === 0 && storage.has('lifeos.v1'), 'zatwierdzona zmiana jest zapisana lokalnie');
+
+  const priorMessages = X.aiChat.messages.slice();
+  const fileText = `Zalecenia operacyjne. ${'Najpierw sprawdź założenia, potem przygotuj krótkie podsumowanie. '.repeat(140)}`;
+  const fileBytes = new TextEncoder().encode(fileText).byteLength;
+  X.aiChat.attachment = { name: 'zalecenia-agenta.md', text: fileText, bytes: fileBytes };
+  let attachmentRequest;
+  ctx.fetch = async (url, options) => {
+    attachmentRequest = { url, options };
+    return { ok: true, status: 200, json: async () => ({ ok: true, reply: 'Plik zawiera zalecenia operacyjne.', actions: [], usage: { estimatedNeurons: 35 } }) };
+  };
+  await X.aiSendMessage('Oceń te zalecenia.');
+  const attachmentPayload = JSON.parse(attachmentRequest.options.body);
+  const attachmentPrompt = attachmentPayload.messages[attachmentPayload.messages.length - 2];
+  const attachmentBody = attachmentPayload.messages[attachmentPayload.messages.length - 1];
+  assert(attachmentPayload.context.assistantAttachment.mode === 'text_file' && attachmentPayload.context.assistantAttachment.fileName === 'zalecenia-agenta.md'
+    && attachmentPrompt.content.includes('Oceń te zalecenia.') && attachmentBody.content.includes(fileText), 'asystent wysyła prośbę i pełną treść pliku w osobnych wiadomościach AI');
+  assert(X.aiChat.messages.some(message => message.attachmentName === 'zalecenia-agenta.md') && !JSON.stringify(X.aiChat.messages).includes(fileText)
+    && !Array.from(storage.values()).some(value => String(value).includes(fileText)) && X.aiChat.attachment === null, 'po udanej analizie pamięta tylko nazwę pliku, a nie zapisuje jego treści');
+  X.aiChat.messages = priorMessages;
 
   X.aiChat.pendingActions = [{ type: 'add_block', date, name: 'Koszykówka', from: '18:00', to: '19:30' }];
   X.ACT.aiApply();

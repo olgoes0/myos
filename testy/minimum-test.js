@@ -32,19 +32,20 @@ const base = D.run('data.minimum.map(m => m.id)');   // 3 domyślne punkty (bez 
 
 // Wczoraj: wszystkie 3 punkty zrobione → dzień zaliczony
 D.run(`day('${Y}').min = {${base.map(id => `'${id}': true`).join(',')}}`);
-ok(D.run(`dayComplete('${Y}')`) === true, 'start: wczoraj zaliczony (3/3)');
+ok(D.run(`minimumComplete('${Y}')`) === true, 'start: wczoraj zaliczony w osobnym liczniku minimum (3/3)');
+ok(D.run(`dayComplete('${Y}')`) === false, 'odhaczone minimum samo nie zalicza passy');
 
 // 1) Dodanie „na zawsze” z Ustawień nie psuje wczoraj
 D.run("minAddScoped('nowy na zawsze', 'all')");
-ok(D.run(`dayComplete('${Y}')`) === true, 'na zawsze: dodanie punktu NIE psuje serii za wczoraj');
+ok(D.run(`minimumComplete('${Y}')`) === true, 'na zawsze: dodanie punktu NIE psuje serii za wczoraj');
 ok(D.run(`minFor('${T}').length`) === 4, 'na zawsze: dziś widzi 4 punkty');
 ok(D.run(`minFor('${Y}').length`) === 3, 'na zawsze: wczoraj nadal 3 punkty');
 
 // 2) Dziś: nowy punkt nie jest zrobiony → dzień niezaliczony, ale wczoraj zostaje
-ok(D.run(`dayComplete('${T}')`) === false, 'dziś: bez odhaczenia nowego punktu dzień niezaliczony');
+ok(D.run(`minimumComplete('${T}')`) === false, 'dziś: bez odhaczenia nowego punktu dzień niezaliczony');
 const newId = D.run(`data.minimum.find(m => m.label === 'nowy na zawsze').id`);
 D.run(`day('${T}').min = {${[...base, newId].map(id => `'${id}': true`).join(',')}}`);
-ok(D.run(`dayComplete('${T}')`) === true, 'dziś: po odhaczeniu 4/4 dzień zaliczony');
+ok(D.run(`minimumComplete('${T}')`) === true, 'dziś: po odhaczeniu 4/4 dzień zaliczony');
 
 // 3) „Tylko ten dzień” – punkt na dziś, nie wpływa na jutro
 D.run(`minDayAdd('${T}', 'jednorazowy')`);
@@ -68,7 +69,7 @@ ok(D.run(`minFor('${NEXT_MON}').some(m => m.id === '${base[1]}')`) === true, 'ty
 D.run(`minRemoveScoped('${base[2]}', 'all')`);
 ok(D.run(`minFor('${T}').some(m => m.id === '${base[2]}')`) === false, 'na zawsze (usuń): dziś bez punktu');
 ok(D.run(`minFor('${Y}').some(m => m.id === '${base[2]}')`) === true, 'na zawsze (usuń): wczoraj punkt zostaje w historii');
-ok(D.run(`dayComplete('${Y}')`) === true, 'na zawsze (usuń): seria za wczoraj zaliczona nadal');
+ok(D.run(`minimumComplete('${Y}')`) === true, 'na zawsze (usuń): seria za wczoraj zaliczona nadal');
 
 // 7) Punkt dodany dziś i od razu usunięty na zawsze znika całkiem
 D.run("minAddScoped('krótki', 'all')");

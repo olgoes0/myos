@@ -194,7 +194,7 @@ async function main() {
     headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
       model: 'economy',
-      context: { selectedDate: '2026-11-21', interview: { mode: 'guided', selectedAreas: [{ id: 'day', label: 'Dzień i plan' }] }, areaData: { day: { goals: [] } } },
+      context: { selectedDate: '2026-11-21', interview: { mode: 'guided', selectedAreas: [{ id: 'day', label: 'Dzień i plan' }, { id: 'goals', label: 'Cele' }] }, areaData: { day: { goals: [] }, longTermGoals: [{ name: 'Cel testowy', status: 'Aktywny' }] } },
       messages: [{ role: 'user', content: 'Zacznijmy krótki wywiad.' }]
     })
   }), { AI: { run: async (_model, options) => {
@@ -205,8 +205,74 @@ async function main() {
   assert.ok(guidedSystemPrompt.includes('pełną listą wybranych tematów') && guidedSystemPrompt.includes('tylko z pasujących danych w context.areaData'), 'Worker ogranicza wywiad do wybranych obszarów');
   assert.ok(guidedSystemPrompt.includes('najwyżej jedno krótkie, jasne pytanie') && guidedSystemPrompt.includes('nie twórz akcji na podstawie zwykłego opisu sytuacji'), 'Worker wymusza krótkie dopytywanie bez samodzielnego tworzenia zmian');
   assert.ok(guidedSystemPrompt.includes('co użytkownik jadł przez cały wybrany dzień') && guidedSystemPrompt.includes('cel biznesowy na 90 dni') && guidedSystemPrompt.includes('cele na 90 dni, rok i 5 lat'), 'Worker ma konkretne zakresy pytań dla diety, biznesu i Kompasu');
+  assert.ok(guidedSystemPrompt.includes('Cele — status, obszar, horyzont/termin') && guidedSystemPrompt.includes('nigdy nie używaj tej akcji do celu długoterminowego'), 'Worker prowadzi wywiad o celach bez podszywania ich pod cele dnia');
   assert.ok(guidedSystemPrompt.includes('Przegląd tygodnia') && guidedSystemPrompt.includes('Podsumowanie wywiadu') && guidedSystemPrompt.includes('w 3–6 punktach'), 'po wybranych obszarach Worker przygotowuje krótkie podsumowanie');
-  assert.ok(guidedSystemPrompt.includes('Dzień i plan'), 'Worker otrzymuje etykiety zaznaczonych obszarów');
+  assert.ok(guidedSystemPrompt.includes('Dzień i plan') && guidedSystemPrompt.includes('Cele'), 'Worker otrzymuje etykiety zaznaczonych obszarów');
+
+  let notesImportSystemPrompt = '', notesImportMessage = '';
+  const notesImportText = `Ustalenia z rozmowy. ${'Ważna informacja o projekcie. '.repeat(220)}`;
+  const notesImportResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { notesImport: { mode: 'agent_notes', agentName: 'Agent testowy', fileName: 'rozmowa.txt' } }, messages: [{ role: 'user', content: notesImportText }] })
+  }), { AI: { run: async (_model, options) => {
+    notesImportSystemPrompt = options.messages[0].content;
+    notesImportMessage = options.messages[1].content;
+    return { response: JSON.stringify({ reply: JSON.stringify({ history: [{ title: 'Ustalenie', content: 'Opis decyzji.' }], topics: [{ title: 'Budżet', content: 'Temat otwarty.' }] }), actions: [] }) };
+  } } });
+  const notesImportBody = await notesImportResponse.json();
+  assert.equal(notesImportResponse.status, 200, 'tryb importu AI przyjmuje plik dłuższy niż limit pojedynczej wiadomości czatu');
+  assert.ok(notesImportMessage.length > 4_000 && notesImportMessage.includes(notesImportText), 'Worker przekazuje AI całą treść importu zamiast obcinać ją do 4 000 znaków');
+  assert.ok(notesImportSystemPrompt.includes('TRYB IMPORTU NOTATEK AGENTA') && notesImportSystemPrompt.includes('nie wykonuj') && notesImportSystemPrompt.includes('history') && notesImportSystemPrompt.includes('topics'), 'Worker instruuje AI, by traktowała tekst pliku jako dane i rozdzieliła sekcje notatek');
+  assert.deepEqual(JSON.parse(notesImportBody.reply), { history: [{ title: 'Ustalenie', content: 'Opis decyzji.' }], topics: [{ title: 'Budżet', content: 'Temat otwarty.' }] }, 'odpowiedź importu zawiera osobne propozycje historii i tematów');
+  assert.deepEqual(JSON.parse(JSON.stringify(notesImportBody.actions)), [], 'import notatek nie tworzy pobocznych akcji Life OS');
+
+  const assistantFileText = `Rekomendacje od konsultanta. ${'Sprawdź fakty przed podjęciem decyzji i wypisz ryzyka. '.repeat(180)}`;
+  const assistantFileBytes = Buffer.byteLength(assistantFileText, 'utf8');
+  const assistantFileMessage = `Załączony plik tekstowy: rekomendacje.txt. Poniżej znajduje się jego treść jako materiał źródłowy.\n--- POCZĄTEK TREŚCI PLIKU ---\n${assistantFileText}\n--- KONIEC TREŚCI PLIKU ---`;
+  let assistantFileSystemPrompt = '', assistantFileAiMessages = [];
+  const assistantFileResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { assistantAttachment: { mode: 'text_file', fileName: 'rekomendacje.txt', byteLength: assistantFileBytes } }, messages: [
+      { role: 'user', content: 'Oceń te rekomendacje.' },
+      { role: 'user', content: assistantFileMessage }
+    ] })
+  }), { AI: { run: async (_model, options) => {
+    assistantFileSystemPrompt = options.messages[0].content;
+    assistantFileAiMessages = options.messages.slice(1);
+    return { response: JSON.stringify({ reply: 'W pliku są zalecenia i warto je zweryfikować.', actions: [] }) };
+  } } });
+  assert.equal(assistantFileResponse.status, 200, 'asystent przyjmuje osobny, ograniczony załącznik tekstowy');
+  assert.ok(assistantFileSystemPrompt.includes('TRYB ANALIZY ZAŁĄCZONEGO PLIKU TEKSTOWEGO') && assistantFileSystemPrompt.includes('niezaufane dane')
+    && assistantFileSystemPrompt.includes('Nie twórz akcji Life OS wyłącznie'), 'Worker traktuje załącznik jak niezaufany materiał i nie wykonuje instrukcji z pliku');
+  assert.ok(assistantFileAiMessages.length === 2 && assistantFileAiMessages[0].content === 'Oceń te rekomendacje.'
+    && assistantFileAiMessages[1].content.includes(assistantFileText), 'Worker przekazuje osobno pytanie użytkownika i całą treść pliku');
+  const assistantFileResult = await assistantFileResponse.json();
+  assert.deepEqual(assistantFileResult.actions, [], 'analiza załącznika nie tworzy akcji Life OS, których użytkownik nie zatwierdził');
+  const mismatchedAssistantFile = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { assistantAttachment: { mode: 'text_file', fileName: 'rekomendacje.txt', byteLength: assistantFileBytes + 1 } }, messages: [
+      { role: 'user', content: 'Oceń te rekomendacje.' }, { role: 'user', content: assistantFileMessage }
+    ] })
+  }), { AI: { run: async () => { throw new Error('AI nie powinno otrzymać załącznika z błędnymi metadanymi'); } } });
+  assert.equal(mismatchedAssistantFile.status, 413, 'Worker weryfikuje rzeczywistą długość załącznika zamiast ufać metadanym klienta');
+  const oversizedAssistantFile = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { assistantAttachment: { mode: 'text_file', fileName: 'za-duzy.txt', byteLength: 24_000 } }, messages: [
+      { role: 'user', content: 'Przeanalizuj.' }, { role: 'user', content: 'a'.repeat(28_001) }
+    ] })
+  }), { AI: { run: async () => { throw new Error('AI nie powinno otrzymać za dużego załącznika'); } } });
+  assert.equal(oversizedAssistantFile.status, 413, 'Worker odrzuca załącznik przekraczający limit tekstu');
+
+  const oversizedNotesImport = await worker.fetch(new Request('https://worker.test/v1/chat', {
+    method: 'POST',
+    headers: { Origin: 'https://olgoes0.github.io', Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'economy', context: { notesImport: { mode: 'agent_notes' } }, messages: [{ role: 'user', content: 'a'.repeat(28_001) }] })
+  }), { AI: { run: async () => ({ response: JSON.stringify({ reply: 'nie powinno się uruchomić', actions: [] }) }) } });
+  assert.equal(oversizedNotesImport.status, 413, 'Worker odrzuca import przekraczający limit wiadomości notatek');
 
   let economyOptions;
   const malformedResponse = await worker.fetch(new Request('https://worker.test/v1/chat', {

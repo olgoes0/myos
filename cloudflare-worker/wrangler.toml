@@ -8,8 +8,8 @@ binding = "AI"
 [[d1_databases]]
 binding = "DB"
 database_name = "lifeos-reminders"
-# Replace this placeholder with the database_id returned by `wrangler d1 create`.
-database_id = "00000000-0000-0000-0000-000000000000"
+# ID istniejącej bazy D1 lifeos-reminders (Cloudflare Dashboard → D1 → Overview).
+database_id = "d4400f1e-0c9e-42d9-992f-3f5c59927fe2"
 migrations_dir = "migrations"
 
 [triggers]

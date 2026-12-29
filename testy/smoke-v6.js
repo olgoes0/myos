@@ -23,7 +23,7 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(DIR, 'produkty.js'), 'utf8') + '\n' + fs.readFileSync(path.join(DIR, 'app.js'), 'utf8') +
-  '\n;globalThis.X={data,ACT,CHG,state,render,day,todayISO,dietaDzis,koszPomiary,koszDrille,koszHala,koszDziennik,koszMapaRzutow,screenKosz,cialoTrening,streaks,THEMES,parseEx,shotFields,readShot,shotMapDraft,shotMapFilter,shotMapSvg,shotMapRecordTotals,shotMapHeatColor,shotMapPercent,SHOT_MAP_ZONES,normalizeShotMapZones,shotMapSaveSession,extraTotals,dayItems,fluidMl,dayMeals,weekSummary,dayComplete,areaSelect,areaLabel,isSchoolArea,isTrainingArea,screenDzis};', ctx);
+  '\n;globalThis.X={data,ACT,CHG,state,render,day,todayISO,dietaDzis,koszPomiary,koszDrille,koszHala,koszDziennik,koszMapaRzutow,screenKosz,cialoTrening,streaks,THEMES,parseEx,shotFields,readShot,shotMapDraft,shotMapFilter,shotMapSvg,shotMapRecordTotals,shotMapHeatColor,shotMapPercent,SHOT_MAP_ZONES,normalizeShotMapZones,shotMapSaveSession,extraTotals,dayItems,fluidMl,dayMeals,weekSummary,dayComplete,minimumComplete,passDayStatus,passMainOptions,passCard,areaSelect,areaLabel,isSchoolArea,isTrainingArea,screenDzis};', ctx);
 const X = ctx.X;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
@@ -62,17 +62,19 @@ run('Kosz: Drille, Plan, Dziennik i Mapa rzutów', () => {
   ok(!html.includes('Priorytety') && !html.includes('Diagnoza') && !html.includes('Pomiary'), '  stare sekcje Kosza nie są pokazywane');
 });
 
-run('płomień i seria: dziś zaliczone liczy się od razu', () => {
+run('płomień i seria: liczą się potwierdzone kroki, nie minimum', () => {
+  const today = X.todayISO(), yesterday = vm.runInContext(`addDays('${X.todayISO()}', -1)`, ctx);
+  X.data.days = {
+    [yesterday]: { pass: { mainKey: 'custom', mainText: 'Krok główny', mainDone: true } },
+    [today]: { pass: { rescueText: 'Krok ratunkowy', rescueDone: true }, min: { a: true, b: true, c: true } }
+  };
   X.data.minimum = [{ id: 'a', label: 'a' }, { id: 'b', label: 'b' }, { id: 'c', label: 'c' }];
-  const y = X.todayISO();
-  const d = new Date(); d.setDate(d.getDate() - 1);
-  const yest = [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
-  X.day(yest).min = { a: true, b: true, c: true };
-  X.day(y).min = { a: true, b: true, c: true };
-  X.state.date = y;
-  ok(X.streaks().cur === 2, '  seria = 2 (wczoraj + dziś): ' + X.streaks().cur);
-  X.day(y).min = { a: true, b: false, c: true };
-  ok(X.streaks().cur === 1, '  bez pełnego minimum dziś seria = 1: ' + X.streaks().cur);
+  X.state.date = today;
+  ok(X.streaks().cur === 2, '  dwa dni z potwierdzonymi krokami liczą się osobno: ' + X.streaks().cur);
+  X.data.days[today].pass.rescueDone = false;
+  X.data.days[today].manualComplete = true;
+  ok(X.streaks().cur === 1, '  dziś bez potwierdzonego kroku nie dodaje dnia, mimo minimum i starego ręcznego statusu');
+  ok(X.minimumComplete(today), '  lista minimum nadal ma własny, niezależny licznik');
 });
 
 run('ćwiczenie: ciężar w planie i w formacie', () => {
@@ -252,17 +254,19 @@ run('tydzień: Szkoła poza procentem, ukończone Ciało/Trening liczą się jak
   ok(sum.sess === 3, '  treningi = zapisane sesje + ukończone bloki Ciało/Trening: ' + sum.sess);
 });
 
-run('ręczne zaliczenie dnia wpływa na streak i można je cofnąć', () => {
+run('osobne potwierdzenie głównego kroku zalicza dzień', () => {
   const today = X.todayISO();
-  X.data.days = { [today]: { min: { minimum: false } } };
-  X.data.minimum = [{ id: 'minimum', label: 'Minimum' }];
+  X.data.days = { [today]: { min: { minimum: true }, manualComplete: true } };
   X.state.screen = 'dzis'; X.state.date = today;
-  ok(!X.dayComplete(today), '  niezaliczone minimum nie tworzy streaka samo');
-  X.ACT.dayManual({ dataset: { s: today } });
-  ok(X.dayComplete(today) && X.data.days[today].manualComplete, '  ręczne zaliczenie oznacza dzień jako ukończony');
-  ok(X.streaks().cur === 1, '  ręcznie zaliczony dzień zwiększa streak');
-  X.ACT.dayManual({ dataset: { s: today } });
-  ok(!X.dayComplete(today), '  kliknięcie ponownie cofa ręczne zaliczenie');
+  ok(!X.dayComplete(today), '  minimum i stary status ręczny nie zaliczają nowej passy');
+  X.CHG.passMainPick({ dataset: { s: today }, value: 'custom' });
+  X.CHG.passMainText({ dataset: { s: today }, value: 'Własny krok' });
+  ok(!X.dayComplete(today), '  sam wybór i wpisanie kroku nie zalicza dnia');
+  X.CHG.passMainDone({ dataset: { s: today }, checked: true });
+  ok(X.dayComplete(today) && X.data.days[today].pass.mainDone, '  osobne potwierdzenie wykonania oznacza Plan zrobiony');
+  ok(X.streaks().cur === 1, '  zaliczony dzień zwiększa passę o jeden');
+  X.CHG.passMainDone({ dataset: { s: today }, checked: false });
+  ok(!X.dayComplete(today), '  cofnięcie potwierdzenia cofa zaliczenie');
 });
 
 run('ocena dnia: skala 1–10 i pole opisowe renderują się i zapisują', () => {
@@ -273,7 +277,9 @@ run('ocena dnia: skala 1–10 i pole opisowe renderują się i zapisują', () =>
   ok(input.value === '10' && X.data.days[today].ev.dayRating === 10, '  ocena jest ograniczona do skali 1–10');
   const h = X.screenDzis();
   ok(h.includes('Ocena całego dnia (1–10)') && h.includes('data-f="dayNote"'), '  ocena i opis dnia są widoczne');
-  ok(h.includes('data-act="dayManual"'), '  przycisk ręcznego zaliczenia jest na ekranie Dziś');
+  ok(h.includes('data-chg="passMainDone"') && h.includes('data-chg="passRescueDone"'), '  Dziś pokazuje osobne potwierdzenia kroku głównego i ratunkowego');
+  ok(h.includes('Świadomy odpoczynek / regeneracja') && h.includes('Odpoczynek pauzuje passę'), '  Dziś wyjaśnia neutralny status odpoczynku');
+  ok(!h.includes('data-act="dayManual"'), '  nie ma dawnego ręcznego zaliczania dnia');
 });
 
 run('dashboard: postęp planu, szybkie dodawanie i skoki do sekcji', () => {
