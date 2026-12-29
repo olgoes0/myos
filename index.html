@@ -758,6 +758,30 @@ main.shot-map-view{max-width:none}
   .top-motto-quote{font-size:12px;white-space:normal;text-wrap:balance}
 }
 @media(max-width:350px){.top-motto-quote{font-size:11px}}
+.workout-mini-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;margin:0 0 12px}
+.workout-mini-day{display:flex;min-width:0;min-height:70px;flex-direction:column;align-items:center;justify-content:center;gap:3px;padding:7px 3px;border:1px solid var(--line);border-radius:15px;background:var(--card);color:var(--txt);box-shadow:0 5px 14px -12px var(--shadow)}
+.workout-mini-day span{font-size:11px;color:var(--mut);font-weight:750}
+.workout-mini-day b{font-size:18px;line-height:1.1}
+.workout-mini-label{display:block;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mut);font-size:9px;text-align:center;line-height:1.1}
+.workout-mini-day i{height:12px;font-style:normal;font-size:13px;line-height:12px;color:var(--acc)}
+.workout-mini-day.on{border-color:var(--acc);background:linear-gradient(145deg,color-mix(in srgb,var(--acc) 13%,var(--card)),var(--card));box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 22%,transparent)}
+.workout-mini-day.done i{color:#18a568;font-weight:900}
+.workout-plan-card>.sec{align-items:center}
+.workout-status{flex:none;padding:6px 10px;border:1px solid var(--line);border-radius:999px;background:var(--card2);font-size:12px;font-weight:800;color:var(--mut)}
+.workout-status.done{border-color:color-mix(in srgb,#18a568 38%,var(--line));background:color-mix(in srgb,#18a568 12%,var(--card));color:#0d8150}
+.workout-plan-summary{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px 12px;margin-top:12px;padding:11px 12px;border-radius:14px;background:var(--card2)}
+.workout-plan-summary span{font-size:12px;color:var(--mut)}
+.workout-plan-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+.workout-builder-controls{margin-top:12px;padding:14px}
+.workout-mode-buttons{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
+.workout-mode-buttons button{flex:1 1 95px;min-height:40px;padding:8px;border-radius:12px;font-size:13px;font-weight:800}
+.workout-mode-buttons button.on{border-color:transparent;background:linear-gradient(135deg,var(--acc),var(--acc2));color:var(--acc-txt);box-shadow:0 7px 18px -11px var(--acc)}
+.workout-variant-controls{margin-top:10px;flex-wrap:wrap}
+.workout-variant-controls select{flex:1 1 130px;min-width:0}
+.workout-variant-controls button{flex:0 1 auto;font-size:12px;padding:8px 11px}
+.workout-addon-card select{margin-top:8px}
+.workout-added-packages{display:grid;gap:5px;margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}
+@media(max-width:520px){.workout-mini-calendar{gap:4px}.workout-mini-day{min-height:64px;border-radius:12px}.workout-mini-day span{font-size:10px}.workout-mini-day b{font-size:16px}.workout-plan-actions{grid-template-columns:1fr}.workout-status{font-size:11px;padding:5px 8px}}
 </style>
 </head>
 <body>
@@ -893,7 +917,7 @@ try {
 document.dispatchEvent(new Event('fb-ready'));
 </script>
 <script src="produkty.js" defer></script>
-<script src="app.js?v=20261121-flexible-week-1" defer></script>
+<script src="app.js?v=20261121-workout-builder-2" defer></script>
 <script>if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}</script>
 </body>
 </html>

@@ -130,6 +130,38 @@ function normalizeLongTermGoals(value) {
       horizon, deadline, status, steps, createdAt: validGoalDate(goal.createdAt) || todayISO() };
   });
 }
+function normalizeWorkoutData(target) {
+  const source = Array.isArray(target.workouts) ? target.workouts : [];
+  target.workouts = source.filter(item => item && typeof item === 'object' && !Array.isArray(item)).map(item => ({
+    ...item,
+    id: String(item.id || uid()),
+    name: String(item.name || 'Trening').trim().slice(0, 100) || 'Trening',
+    ex: typeof item.ex === 'string' ? item.ex : '',
+    emergencyEx: typeof item.emergencyEx === 'string' ? item.emergencyEx : '',
+    shortVariants: (Array.isArray(item.shortVariants) ? item.shortVariants : []).slice(0, 26)
+      .filter(variant => variant && typeof variant === 'object' && !Array.isArray(variant))
+      .map((variant, index) => ({
+        id: String(variant.id || uid()),
+        name: String(variant.name || String.fromCharCode(65 + index)).trim().slice(0, 40) || String.fromCharCode(65 + index),
+        ex: typeof variant.ex === 'string' ? variant.ex : ''
+      }))
+  }));
+  if (!target.workoutSchedule || typeof target.workoutSchedule !== 'object' || Array.isArray(target.workoutSchedule)) target.workoutSchedule = {};
+  const schedule = {};
+  for (const [date, item] of Object.entries(target.workoutSchedule)) {
+    if (!validGoalDate(date) || !item || typeof item !== 'object' || Array.isArray(item)) continue;
+    schedule[date] = {
+      source: item.source === 'calendar' ? 'calendar' : 'manual',
+      calendarBlockKey: String(item.calendarBlockKey || '').slice(0, 160),
+      workoutId: String(item.workoutId || '').slice(0, 100),
+      format: ['full', 'short', 'emergency'].includes(item.format) ? item.format : 'full',
+      variantId: String(item.variantId || '').slice(0, 100),
+      done: !!item.done
+    };
+  }
+  target.workoutSchedule = schedule;
+  return target;
+}
 
 function hasLegacyKoszData(obj) {
   const hasItems = key => Array.isArray(obj && obj[key]) && obj[key].length > 0;
@@ -227,7 +259,8 @@ function DEFAULTS() {
     trainingJournal: [],
     drillJournal: [],
     hala: [],
-    workouts: WORKOUTS.map(name => ({ id: uid(), name, ex: '' })),
+    workouts: WORKOUTS.map(name => ({ id: uid(), name, ex: '', emergencyEx: '', shortVariants: [] })),
+    workoutSchedule: {},
     sessions: [],
     routine: ROUTINE.map(([name, sec]) => ({ id: uid(), name, sec })),
     phys: [],
@@ -291,6 +324,7 @@ function load() {
       ? { id: uid(), name: x, block: '', time: null, reps: '', link: '', works: '', note: '' } : x);
     normalizeKoszData(d, obj);
     d.longTermGoals = normalizeLongTermGoals(d.longTermGoals);
+    normalizeWorkoutData(d);
     d.texts = Object.assign(DEFAULTS().texts, obj.texts || {});
     // migracja: dodaj nowe produkty i popraw tylko pola ze starymi wartościami domyślnymi
     migrateFoods(d, obj.foodsV);
@@ -780,7 +814,7 @@ const SPEC = {
     { k: 'min', l: 'Długość (min)', t: 'num', d: 60 },
     { k: 'name', l: 'Nazwa bloku', req: 1 },
     { k: 'drills', l: 'Drille / co robię', t: 'textarea' }] },
-  workouts: { one: 'trening', f: [
+  workouts: { one: 'szablon treningu', f: [
     { k: 'name', l: 'Nazwa (np. Siła A)', req: 1 },
     { k: 'ex', l: 'Ćwiczenia – jedno w linii: Nazwa | 3x8 | tempo | link | odpoczynek (s) | ciężar (kg)', t: 'textarea' }] },
   routine: { one: 'punkt rutyny', f: [
@@ -919,6 +953,7 @@ function recSave(el) {
     data[c].push({ id: uid(), ts: Date.now(), ...o });
   }
   if (c === 'hala') syncHall(byId(data.hala, id || data.hala[data.hala.length - 1].id));
+  if (c === 'workouts') normalizeWorkoutData(data);
   save(); closeSheet(); render();
 }
 function recDel(el) {
@@ -1182,7 +1217,13 @@ function weekSummary(mon) {
     completedWorkouts += bl.filter(b => b.kind !== 'g' && b.done && isTrainingArea(b.area)).length;
     if (dayComplete(s)) ok++;
   });
-  const sess = data.sessions.filter(x => days.includes(x.date)).length + completedWorkouts;
+  const sessionRecords = data.sessions.filter(x => days.includes(x.date));
+  const loggedWorkoutDays = new Set(sessionRecords.map(session => session.date));
+  const manuallyCompletedPlans = days.filter(date => {
+    const plan = data.workoutSchedule && data.workoutSchedule[date];
+    return plan && plan.source !== 'calendar' && plan.done && !loggedWorkoutDays.has(date);
+  }).length;
+  const sess = sessionRecords.length + completedWorkouts + manuallyCompletedPlans;
   const sleeps = days.map(s => data.days[s] && data.days[s].diet ? sleepH(data.days[s].diet.bed, data.days[s].diet.wake) : null).filter(x => x != null);
   return { p: tot ? Math.round(dn / tot * 100) : 0, ok, sess,
            sleep: sleeps.length ? (sleeps.reduce((a, b) => a + b, 0) / sleeps.length).toFixed(1) : '—' };
@@ -2463,9 +2504,11 @@ function drillDelete(el) {
 // === EKRAN: CIAŁO ===
 function screenCialo() {
   const sub = state.sub.cialo;
-  const body = { trening: cialoTrening, rutyna: cialoRutyna, pomiary: cialoPomiary, zdrowie: cialoZdrowie }[sub]();
-  return `<h1>Ciało</h1><div class="sub">Trening, rutyna, pomiary i sygnały zmęczenia</div>
-  ${tabs('cialo', [['trening', 'Trening'], ['rutyna', 'Rutyna'], ['pomiary', 'Pomiary'], ['zdrowie', 'Zdrowie']])}
+  const sections = { treningi: cialoTrening, trening: cialoTrening, budowa: cialoBudowaTreningu,
+    rutyna: cialoRutyna, pomiary: cialoPomiary, zdrowie: cialoZdrowie };
+  const body = data.draft ? sessionView() : (sections[sub] || cialoTrening)();
+  return `<h1>Ciało</h1><div class="sub">Treningi, rutyna, pomiary i sygnały zmęczenia</div>
+  ${tabs('cialo', [['treningi', 'Treningi'], ['budowa', 'Budowa treningu'], ['rutyna', 'Rutyna'], ['pomiary', 'Pomiary'], ['zdrowie', 'Zdrowie']])}
   ${body}`;
 }
 
@@ -2498,21 +2541,147 @@ function lastEntry(name) {
   return null;
 }
 const e1rm = (kg, reps) => kg * (1 + reps / 30);      // wzór Epleya
+const WORKOUT_FORMAT_LABELS = { full: 'Pełny', short: 'Skrócony', emergency: 'Awaryjny' };
+function workoutVariants(workout) {
+  return workout && Array.isArray(workout.shortVariants) ? workout.shortVariants : [];
+}
+function workoutVariant(workout, id) {
+  const variants = workoutVariants(workout);
+  return variants.find(variant => variant.id === id) || variants[0] || null;
+}
+function workoutPackageText(workout, format = 'full', variantId = '') {
+  if (!workout) return '';
+  if (format === 'short') {
+    const variant = workoutVariant(workout, variantId);
+    return variant ? variant.ex : '';
+  }
+  return format === 'emergency' ? (workout.emergencyEx || '') : (workout.ex || '');
+}
+function workoutPackageLabel(workout, format = 'full', variantId = '') {
+  if (format === 'short') {
+    const variant = workoutVariant(workout, variantId);
+    return `${WORKOUT_FORMAT_LABELS.short}${variant ? ` · ${variant.name}` : ''}`;
+  }
+  return WORKOUT_FORMAT_LABELS[format] || WORKOUT_FORMAT_LABELS.full;
+}
+function workoutCalendarBlocks(date) {
+  return blocksFor(date).filter(block => block.kind !== 'g' && (isTrainingArea(block.area) || !!workoutMatchForBlock(block)));
+}
+function workoutBlockKey(block) { return block ? `${block.kind}:${block.id}` : ''; }
+function workoutBlockByKey(date, key) {
+  if (!key) return null;
+  return workoutCalendarBlocks(date).find(block => workoutBlockKey(block) === key) || null;
+}
+function workoutMatchForBlock(block) {
+  if (!block) return null;
+  const name = normalizeCategoryName(block.name);
+  return data.workouts.find(workout => normalizeCategoryName(workout.name) === name) || null;
+}
+function workoutPlanForDate(date) {
+  const saved = data.workoutSchedule && data.workoutSchedule[date];
+  const blocks = workoutCalendarBlocks(date);
+  const initialBlock = saved && saved.source === 'calendar'
+    ? (workoutBlockByKey(date, saved.calendarBlockKey) || null)
+    : (saved ? null : (blocks[0] || null));
+  const matched = workoutMatchForBlock(initialBlock);
+  const plan = {
+    source: saved ? (saved.source === 'calendar' ? 'calendar' : 'manual') : (initialBlock ? 'calendar' : 'manual'),
+    calendarBlockKey: saved ? String(saved.calendarBlockKey || '') : workoutBlockKey(initialBlock),
+    workoutId: saved ? String(saved.workoutId || '') : (matched ? matched.id : ''),
+    format: saved && ['full', 'short', 'emergency'].includes(saved.format) ? saved.format : 'full',
+    variantId: saved ? String(saved.variantId || '') : '',
+    done: saved ? !!saved.done : !!(initialBlock && initialBlock.done)
+  };
+  const workout = byId(data.workouts, plan.workoutId);
+  if (plan.format === 'short' && workout && !workoutVariants(workout).some(variant => variant.id === plan.variantId)) {
+    plan.variantId = (workoutVariants(workout)[0] || {}).id || '';
+  }
+  return plan;
+}
+function saveWorkoutPlan(date, plan, markCalendarBlock = false) {
+  data.workoutSchedule = data.workoutSchedule && typeof data.workoutSchedule === 'object' && !Array.isArray(data.workoutSchedule) ? data.workoutSchedule : {};
+  const clean = {
+    source: plan.source === 'calendar' ? 'calendar' : 'manual',
+    calendarBlockKey: String(plan.calendarBlockKey || '').slice(0, 160),
+    workoutId: String(plan.workoutId || '').slice(0, 100),
+    format: ['full', 'short', 'emergency'].includes(plan.format) ? plan.format : 'full',
+    variantId: String(plan.variantId || '').slice(0, 100),
+    done: !!plan.done
+  };
+  data.workoutSchedule[date] = clean;
+  if (markCalendarBlock && clean.source === 'calendar' && clean.calendarBlockKey) {
+    const [kind, ...idParts] = clean.calendarBlockKey.split(':');
+    const id = idParts.join(':');
+    if (kind === 'x') {
+      const block = byId(day(date).extra, id);
+      if (block) block.done = clean.done;
+    } else if (kind === 't') {
+      const record = day(date).done;
+      record[id] = Object.assign(record[id] || {}, { done: clean.done });
+    }
+  }
+  save();
+  return clean;
+}
+function workoutDateStrip() {
+  const monday = mondayOf(state.date);
+  return `<div class="workout-mini-calendar" role="group" aria-label="Wybierz dzień treningu">${Array.from({ length: 7 }, (_, index) => {
+    const date = addDays(monday, index), plan = workoutPlanForDate(date);
+    const block = workoutBlockByKey(date, plan.calendarBlockKey) || workoutCalendarBlocks(date)[0] || null;
+    const workout = byId(data.workouts, plan.workoutId);
+    const label = workout ? workout.name : (block ? block.name : '');
+    const hasPlan = !!(plan.workoutId || block);
+    const marker = plan.done ? '✓' : hasPlan ? '•' : '';
+    return `<button type="button" class="workout-mini-day ${date === state.date ? 'on' : ''} ${plan.done ? 'done' : ''}" data-act="workoutDatePick" data-date="${date}" aria-pressed="${date === state.date ? 'true' : 'false'}" aria-label="${fmtDate(date)}${label ? `, ${esc(label)}` : ''}${plan.done ? ', trening wykonany' : hasPlan ? ', trening zaplanowany' : ''}" title="${esc(label)}">
+      <span>${DNI[index]}</span><b>${Number(date.slice(8))}</b><small class="workout-mini-label">${label ? esc(label) : '&nbsp;'}</small><i aria-hidden="true">${marker}</i></button>`;
+  }).join('')}</div>`;
+}
+function workoutPackageOptions() {
+  const options = [];
+  for (const workout of Array.isArray(data.workouts) ? data.workouts : []) {
+    const add = (format, variantId, label) => {
+      const exercises = parseEx(workoutPackageText(workout, format, variantId));
+      if (!exercises.length) return;
+      options.push({ key: JSON.stringify([workout.id, format, variantId || '']), label: `${workout.name} · ${label}`, workoutId: workout.id, format, variantId: variantId || '', exercises });
+    };
+    add('full', '', WORKOUT_FORMAT_LABELS.full);
+    workoutVariants(workout).forEach(variant => add('short', variant.id, `${WORKOUT_FORMAT_LABELS.short} · ${variant.name}`));
+    add('emergency', '', WORKOUT_FORMAT_LABELS.emergency);
+  }
+  return options;
+}
 
 // === TRENING: wybór treningu, jego ćwiczenia (tabelka + dodawanie), start / dodaj / usuń ===
 let exIdx = null; // numer edytowanego ćwiczenia (null = dodajemy nowe)
-function exLines(w) { return (w.ex || '').split('\n').map(l => l.trim()).filter(Boolean); }
+function selectedWorkoutBuilderMode() {
+  return ['full', 'short', 'emergency'].includes(state.workoutBuilderMode) ? state.workoutBuilderMode : 'full';
+}
+function selectedWorkoutBuilderVariant(workout) {
+  return workoutVariant(workout, state.workoutBuilderVariant);
+}
+function setWorkoutPackageText(workout, format, variantId, text) {
+  if (format === 'short') {
+    const variant = workoutVariant(workout, variantId);
+    if (variant) variant.ex = text;
+  } else if (format === 'emergency') workout.emergencyEx = text;
+  else workout.ex = text;
+}
 function exEditor(w) {
-  const ex = parseEx(w.ex);
+  const mode = selectedWorkoutBuilderMode();
+  const variant = mode === 'short' ? selectedWorkoutBuilderVariant(w) : null;
+  const ex = parseEx(workoutPackageText(w, mode, variant && variant.id));
   const cur = exIdx != null ? ex[exIdx] : null;
   const val = (x, d) => (x == null || x === '') ? d : esc(String(x));
+  const versionLabel = mode === 'short' ? `Skrócony · zestaw ${variant ? variant.name : '—'}` : WORKOUT_FORMAT_LABELS[mode];
   return `<div class="card2" style="margin-top:12px">
+    <div class="mut" style="margin-bottom:10px"><b>${esc(w.name)}</b> · wersja: ${esc(versionLabel)}</div>
+    ${mode === 'short' && !variant ? '<div class="hint">Najpierw dodaj zestaw skrócony A, B lub C powyżej.</div>' : ''}
     ${ex.map((x, i) => `<div class="item ${exIdx === i ? 'done' : ''}"><div class="grow"><b>${esc(x.name)}</b>
       <div class="mut">${x.sets}×${x.reps}${x.tempo ? ' · tempo ' + esc(x.tempo) : ''} · odpoczynek ${x.rest} s${x.kg != null ? ' · plan ' + x.kg + ' kg' : ''}${kgInfo(x.name)}${x.link ? ' · <a href="' + esc(x.link) + '" target="_blank" rel="noopener">link</a>' : ''}</div></div>
       <button class="soft" data-act="trEdit" data-i="${i}" aria-label="edytuj ćwiczenie">✏️</button>
-      <button class="x" data-act="trDel" data-i="${i}" aria-label="usuń ćwiczenie">✕</button></div>`).join('') || '<div class="hint">Ten trening nie ma ćwiczeń. Dodaj pierwsze poniżej.</div>'}
-    <div class="card2" style="margin-top:12px">
-      <div class="mut" style="margin-bottom:8px">${cur ? 'Edytujesz: ' + esc(cur.name) : 'Dodaj ćwiczenie do: ' + esc(w.name)}</div>
+      <button class="x" data-act="trDel" data-i="${i}" aria-label="usuń ćwiczenie">✕</button></div>`).join('') || (mode === 'short' && !variant ? '' : '<div class="hint">Ta wersja nie ma ćwiczeń. Dodaj pierwsze poniżej.</div>')}
+    ${mode === 'short' && !variant ? '' : `<div class="card2" style="margin-top:12px">
+      <div class="mut" style="margin-bottom:8px">${cur ? 'Edytujesz: ' + esc(cur.name) : 'Dodaj ćwiczenie do wersji: ' + esc(versionLabel)}</div>
       <label class="mut">Nazwa ćwiczenia</label>
       <input id="ex-name" value="${val(cur && cur.name, '')}" placeholder="np. Wyskok z półobrotem">
       <div class="row keep" style="gap:8px;margin-top:8px">
@@ -2530,27 +2699,95 @@ function exEditor(w) {
         <button class="pri grow" data-act="trSave">${cur ? 'Zapisz zmiany' : '+ Dodaj ćwiczenie'}</button>
         ${cur ? '<button class="grow" data-act="trCancel">Anuluj</button>' : ''}
       </div>
-    </div>
+    </div>`}
   </div>`;
 }
 function cialoTrening() {
-  if (data.draft) return sessionView();
-  const wk = data.workouts;
-  const cur = byId(wk, state.wk) || wk[0];
-  return `
-  <div class="card" id="trCard">
-    <div class="mut">Wybrany trening</div>
-    ${wk.length ? `<select data-chg="wkpick" style="margin-top:6px">${wk.map(w => `<option value="${w.id}" ${cur && w.id === cur.id ? 'selected' : ''}>${esc(w.name)}</option>`).join('')}</select>` : '<div class="hint">Dodaj trening na dole.</div>'}
-    ${cur ? exEditor(cur) : ''}
-    <button class="pri full" data-act="sessStart" data-id="${cur ? cur.id : ''}" style="margin-top:14px" ${cur ? '' : 'disabled'}>▶ Rozpocznij trening</button>
-    <div class="row keep" style="gap:8px;margin-top:8px">
-      <button class="grow" data-act="recNew" data-c="workouts">+ Dodaj nowy</button>
-      ${cur ? `<button class="grow danger" data-act="recDel" data-c="workouts" data-id="${cur.id}">Usuń</button>` : ''}
+  const date = state.date || todayISO();
+  const plan = workoutPlanForDate(date);
+  const trainingBlocks = workoutCalendarBlocks(date);
+  const source = plan.source === 'calendar' && trainingBlocks.length ? 'calendar' : 'manual';
+  const activeBlock = source === 'calendar' ? (workoutBlockByKey(date, plan.calendarBlockKey) || trainingBlocks[0] || null) : null;
+  const selectedWorkout = byId(data.workouts, plan.workoutId);
+  const variants = selectedWorkout ? workoutVariants(selectedWorkout) : [];
+  const selectedVariant = selectedWorkout && plan.format === 'short' ? workoutVariant(selectedWorkout, plan.variantId) : null;
+  const exerciseCount = selectedWorkout ? parseEx(workoutPackageText(selectedWorkout, plan.format, selectedVariant && selectedVariant.id)).length : 0;
+  const canMarkDone = !!selectedWorkout || !!activeBlock;
+  const weekLabel = `${shortDate(mondayOf(date))} – ${shortDate(addDays(mondayOf(date), 6))}`;
+  return `<div class="datebar workout-datebar">
+      <button class="ic" data-act="workoutWeekShift" data-n="-1" aria-label="poprzedni tydzień">‹</button>
+      <div style="text-align:center"><div class="big">${fmtDate(date)}</div><div class="mut">${weekLabel}</div>
+        ${date === todayISO() ? '' : '<button class="link" data-act="dayToday">↩ dziś</button>'}</div>
+      <button class="ic" data-act="workoutWeekShift" data-n="1" aria-label="następny tydzień">›</button>
     </div>
+    ${workoutDateStrip()}
+    <div class="card workout-plan-card">
+      <div class="sec" style="margin:0 0 12px"><div><h2>Plan treningu</h2><small>${date === todayISO() ? 'Dzisiaj' : fmtDate(date)}</small></div>
+        <span class="workout-status ${plan.done ? 'done' : ''}">${plan.done ? '✔ Wykonany' : 'Do zrobienia'}</span></div>
+      <label>Skąd wziąć plan dnia?</label>
+      <select data-chg="workoutSource">
+        <option value="calendar" ${source === 'calendar' ? 'selected' : ''} ${trainingBlocks.length ? '' : 'disabled'}>Z kalendarza głównego</option>
+        <option value="manual" ${source === 'manual' ? 'selected' : ''}>Wybiorę trening ręcznie</option>
+      </select>
+      ${source === 'calendar' ? `<label>Blok z kalendarza</label>
+        <select data-chg="workoutBlockPick">${trainingBlocks.map(block => `<option value="${esc(workoutBlockKey(block))}" ${activeBlock && workoutBlockKey(activeBlock) === workoutBlockKey(block) ? 'selected' : ''}>${esc(block.name)} · ${esc(tm(block))}${block.done ? ' · wykonane' : ''}</option>`).join('')}</select>
+        ${activeBlock ? `<div class="hint">Po odhaczeniu treningu tutaj blok „${esc(activeBlock.name)}” też zostanie oznaczony jako wykonany w kalendarzu.</div>` : ''}`
+        : !trainingBlocks.length ? '<div class="hint">W kalendarzu głównym nie ma bloku z kategorią „Trening” lub „Ciało”. Możesz wybrać trening ręcznie albo dodać blok w zakładce Tydzień.</div>'
+          : '<div class="hint">Wybór ręczny nie zmienia planu w kalendarzu głównym.</div>'}
+      <label>Szablon ćwiczeń</label>
+      <select data-chg="workoutPlanPick"><option value="">— Wybierz trening —</option>${data.workouts.map(workout => `<option value="${esc(workout.id)}" ${plan.workoutId === workout.id ? 'selected' : ''}>${esc(workout.name)}</option>`).join('')}</select>
+      ${selectedWorkout ? `<label>Wersja na dziś</label>
+        <select data-chg="workoutFormat">${Object.entries(WORKOUT_FORMAT_LABELS).map(([id, label]) => `<option value="${id}" ${plan.format === id ? 'selected' : ''}>${label}</option>`).join('')}</select>
+        ${plan.format === 'short' ? variants.length ? `<label>Zestaw skrócony</label>
+          <select data-chg="workoutVariantPick">${variants.map(variant => `<option value="${esc(variant.id)}" ${selectedVariant && selectedVariant.id === variant.id ? 'selected' : ''}>Zestaw ${esc(variant.name)} · ${parseEx(variant.ex).length} ćw.</option>`).join('')}</select>`
+          : '<div class="hint">Nie ma jeszcze zestawów skróconych. Dodaj A, B lub C w zakładce „Budowa treningu”.</div>' : ''}
+        <div class="workout-plan-summary"><b>${esc(selectedWorkout.name)} · ${esc(workoutPackageLabel(selectedWorkout, plan.format, selectedVariant && selectedVariant.id))}</b>
+          <span>${exerciseCount} ${exerciseCount === 1 ? 'ćwiczenie' : 'ćwiczeń'} w planie</span></div>`
+        : '<div class="hint">Wybierz szablon. Wersje pełną, skróconą i awaryjną przygotujesz w „Budowa treningu”.</div>'}
+      ${activeBlock && selectedWorkout && !workoutMatchForBlock(activeBlock) ? `<div class="hint">Wybrany szablon „${esc(selectedWorkout.name)}” będzie użyty do bloku „${esc(activeBlock.name)}”.</div>` : ''}
+      <div class="workout-plan-actions">
+        <button class="pri grow" data-act="sessStart" data-id="${selectedWorkout ? esc(selectedWorkout.id) : ''}" data-date="${esc(date)}" data-format="${esc(plan.format)}" data-variant="${esc(selectedVariant ? selectedVariant.id : '')}" ${selectedWorkout ? '' : 'disabled'}>▶ Rozpocznij trening</button>
+        <button class="grow ${plan.done ? '' : 'soft'}" data-act="workoutPlanToggle" ${canMarkDone ? '' : 'disabled'}>${plan.done ? '↩ Cofnij odhaczenie' : '☑ Oznacz jako wykonany'}</button>
+      </div>
+      ${selectedWorkout && exerciseCount === 0 ? '<div class="hint">Ta wersja nie ma jeszcze ćwiczeń. Możesz je przygotować w „Budowa treningu” albo dodać w trakcie treningu.</div>' : ''}
+      <button class="full" data-act="workoutBuilderOpen" style="margin-top:10px">⚙ Budowa treningu i wersje</button>
+    </div>
+    ${historyCard()}
+    ${progressCard()}`;
+}
+function workoutBuilderControls(workout) {
+  const mode = selectedWorkoutBuilderMode();
+  const variants = workoutVariants(workout);
+  const selectedVariant = mode === 'short' ? selectedWorkoutBuilderVariant(workout) : null;
+  return `<div class="card2 workout-builder-controls">
+    <div class="mut"><b>Wersje treningu</b><div>Ćwiczenia zapisują się osobno dla każdej wersji.</div></div>
+    <div class="workout-mode-buttons" role="group" aria-label="Rodzaj wersji treningu">
+      ${Object.entries(WORKOUT_FORMAT_LABELS).map(([id, label]) => `<button type="button" class="${mode === id ? 'on' : ''}" data-act="workoutBuilderMode" data-mode="${id}" aria-pressed="${mode === id ? 'true' : 'false'}">${label}</button>`).join('')}
+    </div>
+    ${mode === 'short' ? `<div class="row keep workout-variant-controls">
+      <select data-chg="wkBuilderVariant" aria-label="Zestaw skrócony">${variants.length ? variants.map(variant => `<option value="${esc(variant.id)}" ${selectedVariant && selectedVariant.id === variant.id ? 'selected' : ''}>Zestaw ${esc(variant.name)}</option>`).join('') : '<option value="">Brak zestawów</option>'}</select>
+      <button type="button" data-act="workoutVariantAdd">＋ Zestaw A/B/C</button>
+      ${selectedVariant ? `<button type="button" class="danger" data-act="workoutVariantDel" data-id="${esc(selectedVariant.id)}" aria-label="usuń zestaw ${esc(selectedVariant.name)}">Usuń zestaw</button>` : ''}
+    </div><div class="hint">Każdy zestaw A, B lub C ma własny pakiet ćwiczeń. Możesz wybrać go przy skróconym treningu albo dodać później do innej sesji.</div>`
+      : `<div class="hint">${mode === 'full' ? 'Główny plan treningu.' : 'Krótki, awaryjny plan na dzień, gdy masz mało czasu lub sił.'}</div>`}
+  </div>`;
+}
+function cialoBudowaTreningu() {
+  const wk = Array.isArray(data.workouts) ? data.workouts : [];
+  const cur = byId(wk, state.wk) || wk[0];
+  return `<div class="card" id="trCard">
+    <div class="mut">Wybierz szablon do budowy</div>
+    ${wk.length ? `<select data-chg="wkpick" style="margin-top:6px">${wk.map(workout => `<option value="${esc(workout.id)}" ${cur && workout.id === cur.id ? 'selected' : ''}>${esc(workout.name)}</option>`).join('')}</select>` : '<div class="hint">Dodaj pierwszy trening poniżej.</div>'}
+    ${cur ? `${workoutBuilderControls(cur)}${exEditor(cur)}` : ''}
+    <div class="row keep" style="gap:8px;margin-top:12px">
+      <button class="pri grow" data-act="recNew" data-c="workouts">＋ Dodaj trening</button>
+      ${cur ? `<button class="grow danger" data-act="recDel" data-c="workouts" data-id="${esc(cur.id)}">Usuń</button>` : ''}
+    </div>
+    <div class="hint">Wersja pełna korzysta z dotychczasowego planu. Wersje skrócone A/B/C oraz awaryjna są osobnymi listami ćwiczeń.</div>
   </div>
   ${historyCard()}
   ${progressCard()}
-  <div class="sec"><h2>Treningi – edycja</h2><small>kliknij „wybierz”, żeby trening był zaznaczony na górze</small></div>
+  <div class="sec"><h2>Szablony treningów</h2><small>${wk.length} programów</small></div>
   ${workoutsList()}`;
 }
 // Widok aktywnego treningu. Ćwiczenia kopiowane są do szkicu (dr.ex), więc można je dowolnie dodawać,
@@ -2559,15 +2796,29 @@ function sessionView() {
   const dr = data.draft;
   dr.ex = dr.ex || [];
   const elapsed = Math.floor((Date.now() - dr.start) / 1000);
-  const lib = [...new Set([...data.sessions.flatMap(s => s.entries.map(e => e.name)),
-    ...data.workouts.flatMap(w => parseEx(w.ex).map(e => e.name))])].sort();
+  const availablePackages = workoutPackageOptions();
+  if (!availablePackages.some(option => option.key === dr.packagePick)) dr.packagePick = availablePackages[0] ? availablePackages[0].key : '';
+  dr.extraPackages = Array.isArray(dr.extraPackages) ? dr.extraPackages : [];
+  const lib = [...new Set([...data.sessions.flatMap(s => (s.entries || []).map(e => e.name)),
+    ...availablePackages.flatMap(option => option.exercises.map(e => e.name))])].sort();
+  const packageWorkout = byId(data.workouts, dr.wid);
+  const sessionVersionLabel = dr.versionLabel || (packageWorkout ? workoutPackageLabel(packageWorkout, dr.format, dr.variantId) : '');
+  const sessionVersion = sessionVersionLabel ? ` · ${sessionVersionLabel}` : '';
   return `
   <div class="hero-live">
     <div class="row keep" style="justify-content:space-between;align-items:flex-start">
-      <div class="grow"><div class="mut">Trwa trening</div>
+      <div class="grow"><div class="mut">Trwa trening · ${fmtDate(validGoalDate(dr.date) || todayISO())}${sessionVersion}</div>
         <input value="${esc(dr.name)}" data-chg="draftf" data-f="name" style="font-size:20px;font-weight:800;background:transparent;border-color:transparent;padding:4px 0;min-height:0" aria-label="nazwa treningu"></div>
       <div class="big" id="elapsed" style="font-variant-numeric:tabular-nums;font-size:30px">${fmtT(elapsed)}</div>
     </div>
+  </div>
+  <div class="card workout-addon-card">
+    <div class="exname" style="margin-bottom:4px">＋ Dodaj pakiet ćwiczeń z innego treningu</div>
+    <div class="hint">Możesz tu nadrobić pominięty zestaw A/B/C albo dołożyć pełny lub awaryjny pakiet. Ćwiczenia zostaną skopiowane do tej sesji.</div>
+    ${availablePackages.length ? `<select data-chg="draftPackagePick" aria-label="Wybierz pakiet ćwiczeń">${availablePackages.map(option => `<option value="${esc(option.key)}" ${dr.packagePick === option.key ? 'selected' : ''}>${esc(option.label)} · ${option.exercises.length} ćw.</option>`).join('')}</select>
+      <button class="full" data-act="workoutPackageAdd" style="margin-top:8px">＋ Dodaj wybrany pakiet do tej sesji</button>`
+      : '<div class="hint">Najpierw przygotuj ćwiczenia w „Budowa treningu”.</div>'}
+    ${dr.extraPackages.length ? `<div class="workout-added-packages"><b>Dodane pakiety</b>${dr.extraPackages.map(item => `<div class="mut">• ${esc(item.label)} · ${item.count} ćw.</div>`).join('')}</div>` : ''}
   </div>
   ${dr.ex.map((e, ei) => {
     const last = lastEntry(e.name);
@@ -2624,7 +2875,8 @@ function historyCard() {
   <div class="card">${recent.length ? recent.map(s => {
       const sets = s.entries.flatMap(e => e.sets).filter(x => x.kg != null).length;
       return `<div class="item"><div class="grow"><b>${shortDate(s.date)}</b> · ${esc(s.tpl)}
-        <div class="mut">${s.duration ?? '—'} min · objętość ${s.volume ?? 0} kg · ${sets} serii${s.rpe ? ' · RPE ' + s.rpe : ''}</div>
+        <div class="mut">${s.duration ?? '—'} min · objętość ${s.volume ?? 0} kg · ${sets} serii${s.rpe ? ' · RPE ' + s.rpe : ''}${s.versionLabel ? ' · ' + esc(s.versionLabel) : ''}</div>
+        ${Array.isArray(s.extraPackages) && s.extraPackages.length ? `<div class="mut">Dodatkowe pakiety: ${s.extraPackages.map(item => esc(item.label)).join(', ')}</div>` : ''}
         ${s.notes ? `<div class="mut">${esc(s.notes)}</div>` : ''}</div>
         <button class="x" data-act="sessDel" data-id="${s.id}">✕</button></div>`; }).join('')
       : '<div class="hint">Brak zapisanych treningów.</div>'}</div>`;
@@ -2646,7 +2898,51 @@ function progressCard() {
     <div class="hint">Szacowane 1RM ze wzoru Epleya: kg × (1 + powt/30). ${best != null ? 'Najlepsze: ' + fmtN(best) + ' kg.' : ''}</div></div>`;
 }
 function workoutsList() {
-  return listCards('workouts', { add: 'trening', extra: w => `<button class="soft" data-act="wkSelect" data-id="${w.id}">✓ wybierz</button>`, sum: w => `<b>${esc(w.name)}</b> <span class="mut">· ${parseEx(w.ex).length} ćw.</span>` });
+  return listCards('workouts', { add: 'szablon treningu', extra: w => `<button class="soft" data-act="wkSelect" data-id="${w.id}">✓ wybierz</button>`, sum: w => `<b>${esc(w.name)}</b> <span class="mut">· ${parseEx(w.ex).length} ćw. w wersji pełnej · ${workoutVariants(w).length} zestawów skróconych</span>` });
+}
+function beginWorkoutSession(el) {
+  const date = validGoalDate(el && el.dataset && el.dataset.date) || todayISO();
+  const workoutId = String(el && el.dataset && el.dataset.id || '');
+  const workout = workoutId ? byId(data.workouts, workoutId) : null;
+  if (workoutId && !workout) return;
+  const plan = workoutPlanForDate(date);
+  const format = ['full', 'short', 'emergency'].includes(el && el.dataset && el.dataset.format) ? el.dataset.format : plan.format;
+  const variantId = String(el && el.dataset && el.dataset.variant || (format === 'short' ? plan.variantId : ''));
+  if (workout) {
+    plan.workoutId = workout.id;
+    plan.format = format;
+    plan.variantId = format === 'short' ? variantId : '';
+    saveWorkoutPlan(date, plan);
+  }
+  data.draft = {
+    wid: workout ? workout.id : null,
+    name: workout ? workout.name : 'Trening dowolny',
+    ex: workout ? parseEx(workoutPackageText(workout, format, variantId)) : [],
+    start: Date.now(), sets: {}, rpe: 0, notes: '', date,
+    format: workout ? format : 'full', variantId: workout && format === 'short' ? variantId : '',
+    versionLabel: workout ? workoutPackageLabel(workout, format, variantId) : 'Dowolny',
+    source: plan.source, calendarBlockKey: plan.calendarBlockKey,
+    packagePick: '', extraPackages: []
+  };
+  save(); render();
+}
+function addWorkoutPackageToSession() {
+  const draft = data.draft;
+  if (!draft) return;
+  const option = workoutPackageOptions().find(item => item.key === draft.packagePick);
+  if (!option) return alert('Wybierz pakiet, który ma zapisane ćwiczenia.');
+  draft.ex = Array.isArray(draft.ex) ? draft.ex : [];
+  draft.sets = draft.sets && typeof draft.sets === 'object' ? draft.sets : {};
+  draft.extraPackages = Array.isArray(draft.extraPackages) ? draft.extraPackages : [];
+  draft.ex.push(...option.exercises.map(exercise => ({ ...exercise })));
+  draft.extraPackages.push({ workoutId: option.workoutId, format: option.format, variantId: option.variantId,
+    label: option.label, count: option.exercises.length });
+  save(); render();
+}
+function markWorkoutPlanDone(date, done) {
+  const plan = workoutPlanForDate(date);
+  plan.done = !!done;
+  saveWorkoutPlan(date, plan, true);
 }
 function cialoRutyna() {
   const d = day(state.date);
@@ -3870,6 +4166,7 @@ function applyRemote(remote) {
   const oldKoszSchema = Number(data.koszSchemaVersion) || 0;
   const oldFoodsVersion = Number(data.foodsV) || 0;
   normalizeKoszData(data, data);
+  normalizeWorkoutData(data);
   migrateFoods(data, oldFoodsVersion);
   data.v = 7;
   if (!Array.isArray(data.skills)) data.skills = [];
@@ -5131,10 +5428,11 @@ function themeSection() {
 const state = {
   screen: 'dzis', date: todayISO(), week: mondayOf(todayISO()), motivationReturnScreen: null,
   chartDrill: null, shotMapDraft: null, foodQ: '', foodFilter: 'all', drillBlock: '', drillCategoryId: '', dop: null, wk: null, exName: null, physM: 'vert', month: null,
+  workoutBuilderMode: 'full', workoutBuilderVariant: '',
   activeDrillDetailId: null, longGoalEditorId: null, longGoalStepEditor: null,
   agentNotesProfileId: null, agentProfileEditor: null, agentNoteEditor: null, agentNotesImport: null,
   longGoalStepsOpen: {}, longGoalFilters: { period: 'all', area: 'all', status: 'all' }, longGoalSort: { by: 'deadline', direction: 'asc' },
-  sub: { kosz: 'drille', cialo: 'trening', dieta: 'dzis', biznes: 'dzis', przeglad: 'tydzien' }
+  sub: { kosz: 'drille', cialo: 'treningi', dieta: 'dzis', biznes: 'dzis', przeglad: 'tydzien' }
 };
 let data = load();
 let lastRenderedScreen = null;
@@ -5417,13 +5715,41 @@ const ACT = {
   uiReset: () => { data.ui.acc = null; data.ui.acc2 = null; data.ui.bg = null; save(); render(); },
 
   // --- Trening: aktywna sesja ---
-  sessStart: el => {
-    const w = byId(data.workouts, el.dataset.id);
-    if (el.dataset.id && !w) return;
-    data.draft = { wid: w ? w.id : null, name: w ? w.name : 'Trening dowolny', ex: w ? parseEx(w.ex) : [],
-                   start: Date.now(), sets: {}, rpe: 0, notes: '' };
+  sessStart: el => beginWorkoutSession(el),
+  workoutDatePick: el => { if (validGoalDate(el.dataset.date)) { state.date = el.dataset.date; render(); } },
+  workoutWeekShift: el => { state.date = addDays(state.date, 7 * (+el.dataset.n || 0)); render(); },
+  workoutPlanToggle: () => { const plan = workoutPlanForDate(state.date); markWorkoutPlanDone(state.date, !plan.done); render(); },
+  workoutBuilderOpen: () => { state.wk = workoutPlanForDate(state.date).workoutId || state.wk; state.sub.cialo = 'budowa'; render(); window.scrollTo(0, 0); },
+  workoutBuilderMode: el => {
+    const mode = el.dataset.mode;
+    if (!['full', 'short', 'emergency'].includes(mode)) return;
+    state.workoutBuilderMode = mode; exIdx = null;
+    if (mode === 'short') state.workoutBuilderVariant = (workoutVariants(byId(data.workouts, state.wk) || data.workouts[0])[0] || {}).id || '';
+    render();
+  },
+  workoutVariantAdd: () => {
+    const workout = byId(data.workouts, state.wk) || data.workouts[0];
+    if (!workout) return alert('Najpierw dodaj szablon treningu.');
+    workout.shortVariants = workoutVariants(workout);
+    if (workout.shortVariants.length >= 26) return alert('Możesz dodać maksymalnie 26 zestawów skróconych.');
+    const names = new Set(workout.shortVariants.map(variant => variant.name));
+    let name = '';
+    for (let code = 65; code <= 90; code++) if (!names.has(String.fromCharCode(code))) { name = String.fromCharCode(code); break; }
+    if (!name) name = `Zestaw ${workout.shortVariants.length + 1}`;
+    const variant = { id: uid(), name, ex: '' };
+    workout.shortVariants.push(variant);
+    state.workoutBuilderMode = 'short'; state.workoutBuilderVariant = variant.id; exIdx = null;
     save(); render();
   },
+  workoutVariantDel: el => {
+    const workout = byId(data.workouts, state.wk) || data.workouts[0];
+    const variant = workout && byId(workoutVariants(workout), el.dataset.id);
+    if (!workout || !variant || !confirm(`Usunąć zestaw ${variant.name} z treningu „${workout.name}”?`)) return;
+    workout.shortVariants = workoutVariants(workout).filter(item => item.id !== variant.id);
+    state.workoutBuilderVariant = (workout.shortVariants[0] || {}).id || ''; exIdx = null;
+    save(); render();
+  },
+  workoutPackageAdd: () => addWorkoutPackageToSession(),
   setAdd: el => {
     const e = data.draft.ex[+el.dataset.ei];
     if (e) { e.sets += 1; save(); render(); }
@@ -5471,10 +5797,25 @@ const ACT = {
     const all = entries.flatMap(e => e.sets);
     if (!all.some(s => s.kg != null || s.reps != null || s.done)) return alert('Wpisz przynajmniej jedną serię (kg / powtórzenia albo zaznacz zrobioną).');
     const volume = Math.round(all.reduce((a, s) => a + (s.kg || 0) * (s.reps || 0), 0));
-    data.sessions.push({ id: uid(), date: todayISO(), tpl: d.name, wid: d.wid, entries,
+    const sessionDate = validGoalDate(d.date) || todayISO();
+    data.sessions.push({ id: uid(), date: sessionDate, tpl: d.name, wid: d.wid, entries,
+      format: ['full', 'short', 'emergency'].includes(d.format) ? d.format : 'full',
+      variantId: String(d.variantId || ''), versionLabel: String(d.versionLabel || ''),
+      extraPackages: Array.isArray(d.extraPackages) ? d.extraPackages.map(item => ({ ...item })) : [],
       duration: Math.max(1, Math.round((Date.now() - d.start) / 60000)), volume,
       rpe: d.rpe || null, notes: d.notes || '' });
-    data.draft = null; stopTimer(); save(); render();
+    data.draft = null; stopTimer();
+    if (d.wid) {
+      const plan = workoutPlanForDate(sessionDate);
+      plan.workoutId = d.wid;
+      plan.format = ['full', 'short', 'emergency'].includes(d.format) ? d.format : 'full';
+      plan.variantId = plan.format === 'short' ? String(d.variantId || '') : '';
+      plan.source = d.source === 'calendar' ? 'calendar' : 'manual';
+      plan.calendarBlockKey = String(d.calendarBlockKey || '');
+      plan.done = true;
+      saveWorkoutPlan(sessionDate, plan, true);
+    } else save();
+    render();
   },
   // --- Dieta: posiłki ---
   mealAdd: el => mealAdd(el),
@@ -5751,12 +6092,15 @@ const ACT = {
   drillJournalSave: el => saveDrillJournal(el),
   drillJournalDel: el => deleteDrillJournal(el),
   // --- Trening: wybór i ćwiczenia wybranego treningu ---
-  wkSelect: el => { state.wk = el.dataset.id; exIdx = null; save(); render(); window.scrollTo(0, 0); },
+  wkSelect: el => { state.wk = el.dataset.id; state.workoutBuilderMode = 'full'; state.workoutBuilderVariant = ''; exIdx = null; save(); render(); window.scrollTo(0, 0); },
   trEdit: el => { exIdx = +el.dataset.i; render(); },
   trCancel: () => { exIdx = null; render(); },
   trSave: () => {
     const w = byId(data.workouts, state.wk || (data.workouts[0] && data.workouts[0].id));
     if (!w) return;
+    const mode = selectedWorkoutBuilderMode();
+    const variant = mode === 'short' ? selectedWorkoutBuilderVariant(w) : null;
+    if (mode === 'short' && !variant) return alert('Dodaj najpierw zestaw skrócony A, B lub C.');
     const g = id => (document.getElementById(id)?.value ?? '').toString().trim();
     const clean = t => t.replace(/\|/g, '/');
     const name = clean(g('ex-name'));
@@ -5767,17 +6111,20 @@ const ACT = {
     const kgRaw = parseFloat(g('ex-kg').replace(',', '.'));
     const kgTxt = kgRaw > 0 ? String(kgRaw) : '';
     const line = [name, `${sets}x${reps}`, clean(g('ex-tempo')), g('ex-link').replace(/\|/g, ''), String(rest), kgTxt].join(' | ');
-    const lines = exLines(w);
+    const lines = workoutPackageText(w, mode, variant && variant.id).split('\n').map(item => item.trim()).filter(Boolean);
     if (exIdx != null && lines[exIdx] != null) lines[exIdx] = line; else lines.push(line);
-    w.ex = lines.join('\n');
+    setWorkoutPackageText(w, mode, variant && variant.id, lines.join('\n'));
     exIdx = null; save(); render();
   },
   trDel: el => {
     const i = +el.dataset.i, w = byId(data.workouts, state.wk);
     if (!w) return;
-    const lines = exLines(w);
-    if (!lines[i] || !confirm('Usunąć to ćwiczenie z treningu?')) return;
-    lines.splice(i, 1); w.ex = lines.join('\n');
+    const mode = selectedWorkoutBuilderMode();
+    const variant = mode === 'short' ? selectedWorkoutBuilderVariant(w) : null;
+    if (mode === 'short' && !variant) return;
+    const lines = workoutPackageText(w, mode, variant && variant.id).split('\n').map(item => item.trim()).filter(Boolean);
+    if (!lines[i] || !confirm('Usunąć to ćwiczenie z tej wersji treningu?')) return;
+    lines.splice(i, 1); setWorkoutPackageText(w, mode, variant && variant.id, lines.join('\n'));
     if (exIdx === i) exIdx = null; else if (exIdx > i) exIdx--;
     save(); render();
   },
@@ -6070,7 +6417,49 @@ const CHG = {
   chartDrill: el => { state.chartDrill = el.value; render(); },
   drillBlock: el => { state.drillBlock = el.value; render(); },
   drillCategoryId: el => { state.drillCategoryId = el.value; render(); },
-  wkpick: el => { state.wk = el.value; render(); },
+  wkpick: el => { state.wk = el.value; state.workoutBuilderMode = 'full'; state.workoutBuilderVariant = ''; exIdx = null; render(); },
+  workoutSource: el => {
+    const date = state.date, plan = workoutPlanForDate(date);
+    if (el.value === 'calendar') {
+      const blocks = workoutCalendarBlocks(date);
+      if (!blocks.length) { alert('W kalendarzu głównym nie ma bloku treningowego na ten dzień.'); render(); return; }
+      const block = blocks.find(item => workoutBlockKey(item) === plan.calendarBlockKey) || blocks[0];
+      plan.source = 'calendar'; plan.calendarBlockKey = workoutBlockKey(block); plan.done = !!block.done;
+      const matched = workoutMatchForBlock(block);
+      if (matched) { plan.workoutId = matched.id; plan.format = 'full'; plan.variantId = ''; state.wk = matched.id; }
+    } else { plan.source = 'manual'; plan.calendarBlockKey = ''; }
+    saveWorkoutPlan(date, plan); render();
+  },
+  workoutBlockPick: el => {
+    const date = state.date, plan = workoutPlanForDate(date), block = workoutBlockByKey(date, el.value);
+    if (!block) return;
+    plan.source = 'calendar'; plan.calendarBlockKey = workoutBlockKey(block); plan.done = !!block.done;
+    const matched = workoutMatchForBlock(block);
+    if (matched && matched.id !== plan.workoutId) { plan.workoutId = matched.id; plan.format = 'full'; plan.variantId = ''; state.wk = matched.id; }
+    saveWorkoutPlan(date, plan); render();
+  },
+  workoutPlanPick: el => {
+    const date = state.date, plan = workoutPlanForDate(date), workout = byId(data.workouts, el.value);
+    plan.workoutId = workout ? workout.id : ''; plan.format = 'full'; plan.variantId = '';
+    if (workout) state.wk = workout.id;
+    saveWorkoutPlan(date, plan); render();
+  },
+  workoutFormat: el => {
+    const date = state.date, plan = workoutPlanForDate(date), workout = byId(data.workouts, plan.workoutId);
+    if (!['full', 'short', 'emergency'].includes(el.value)) return;
+    plan.format = el.value;
+    plan.variantId = el.value === 'short' ? ((workoutVariants(workout)[0] || {}).id || '') : '';
+    saveWorkoutPlan(date, plan); render();
+  },
+  workoutVariantPick: el => {
+    const date = state.date, plan = workoutPlanForDate(date), workout = byId(data.workouts, plan.workoutId);
+    const variant = workoutVariant(workout, el.value);
+    if (!variant) return;
+    plan.format = 'short'; plan.variantId = variant.id;
+    saveWorkoutPlan(date, plan); render();
+  },
+  wkBuilderVariant: el => { state.workoutBuilderVariant = byId(workoutVariants(byId(data.workouts, state.wk) || data.workouts[0]), el.value) ? el.value : ''; exIdx = null; render(); },
+  draftPackagePick: el => { if (data.draft) { data.draft.packagePick = el.value; save(); } },
   mealRename: el => {
     const { s, m } = el.dataset, list = dayMeals(s).map(y => ({ ...y })), x = list.find(y => y.id === m);
     if (!x) return;
